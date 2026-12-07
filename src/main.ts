@@ -1,0 +1,171 @@
+/**
+ * MODULE: main
+ * Purpose: App flow — boot → title → class pick (live 3D preview) → control mode → camera calibration → play.
+ * Use case: Entry point loaded by index.html.
+ */
+import './style.css';
+import { Game } from './game/Game';
+import { Player } from './game/Player';
+import { CLASSES, skillsOf, type ClassId } from './game/data';
+import { Vision } from './input/Vision';
+import { loadModel } from './core/assets';
+
+const $ = (id: string) => document.getElementById(id)!;
+const show = (id: string, on = true) => $(id).classList.toggle('hidden', !on);
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+let game: Game;
+let picked: ClassId = 'knight';
+let continuing = false;
+
+async function boot() {
+  try {
+    game = new Game($('game') as HTMLCanvasElement);
+  } catch (e) {
+    $('bootText').textContent = '你的瀏覽器不支援 WebGL2，請改用最新版 Chrome / Edge。';
+    throw e;
+  }
+  (window as any).__game = game;   // test/debug hook (used by the automated play-test)
+  const loop = () => { game.tick(); requestAnimationFrame(loop); };
+  loop();
+  $('bootText').textContent = '載入角色模型…';
+  // Warm the cache for all heroes + common monsters so class switching & first spawns are instant.
+  await Promise.all([...Object.values(CLASSES).map(c => loadModel(c.model)), loadModel('Skeleton_Minion')]);
+  await game.preview(picked);
+  show('boot', false);
+  show('title');
+  if (Player.loadSave()) show('btnCont');
+}
+
+function buildClassCards() {
+  const wrap = $('classCards');
+  wrap.innerHTML = Object.values(CLASSES).map(c => {
+    const st = skillsOf(c.id).filter(s => s.starter).map(s => `${s.icon}${s.name}`).join('、');
+    return `<div class="ccard ${c.id === picked ? 'sel' : ''}" data-id="${c.id}" style="border-left: 10px solid ${c.color}">
+      <span class="cn">${c.name}</span><span class="ce">${c.en}</span>
+      <p>${c.desc}</p><div class="sk">初始技能：${st}<br>可掉落技能：4 種</div></div>`;
+  }).join('');
+  wrap.querySelectorAll<HTMLElement>('.ccard').forEach(el => el.onclick = async () => {
+    picked = el.dataset.id as ClassId;
+    buildClassCards();
+    await game.preview(picked);
+  });
+}
+
+$('btnNew').onclick = () => { continuing = false; show('title', false); show('classSel'); buildClassCards(); };
+$('btnCont').onclick = async () => {
+  const s = Player.loadSave()!;
+  continuing = true; picked = s.cls;
+  await game.preview(picked);
+  show('title', false); show('ctrlSel');
+};
+$('btnBack').onclick = () => { show('classSel', false); show('title'); };
+$('btnPick').onclick = () => { show('classSel', false); show('ctrlSel'); };
+
+$('btnKb').onclick = async () => { show('ctrlSel', false); await enterGame(); };
+$('btnCam').onclick = async () => {
+  const status = $('ctrlStatus');
+  const v = new Vision();
+  try {
+    await v.init(s => (status.textContent = s));
+  } catch (e) {
+    console.error(e);
+    status.textContent = '⚠️ 無法開啟攝影機或載入模型，已改用鍵盤滑鼠模式。（' + ((e as Error).message || e) + '）';
+    await wait(2500);
+    show('ctrlSel', false); await enterGame();
+    return;
+  }
+  game.vision = v;
+  game.controls.visionOn = true;
+  v.onFrame = f => game.controls.onVision(f);
+  v.start();
+  show('ctrlSel', false);
+  await calibrate(v);
+  await enterGame();
+};
+
+/** Two-step calibration: neutral face baseline, then the palm "joystick centre" where the player's hand rests naturally. */
+async function calibrate(v: Vision) {
+  show('calib');
+  const cv = $('calCanvas') as HTMLCanvasElement, g = cv.getContext('2d')!;
+  let drawing = true;
+  const draw = () => {
+    if (!drawing) return;
+    g.save(); g.translate(cv.width, 0); g.scale(-1, 1); g.drawImage(v.video, 0, 0, cv.width, cv.height); g.restore();
+    for (const h of v.latest.hands) { g.fillStyle = '#ff8fc8'; for (const p of h.landmarks) { g.beginPath(); g.arc((1 - p.x) * cv.width, p.y * cv.height, 3, 0, 7); g.fill(); } }
+    requestAnimationFrame(draw);
+  };
+  draw();
+  let skip = false;
+  $('calSkip').onclick = () => { skip = true; };
+  // Each step only advances while the face/palm is actually seen, but never blocks forever (maxMs) → defaults are used.
+  const prog = async (ms: number, text: string, cond: () => boolean = () => true, maxMs = 9000) => {
+    $('calText').innerHTML = text;
+    skip = false;
+    let t = 0, last = performance.now();
+    const t0 = last;
+    while (t < ms && performance.now() - t0 < maxMs && !skip) {
+      await wait(50);
+      const now = performance.now();
+      if (cond()) t += Math.min(200, now - last);   // real time, so a slow frame rate can't stall calibration
+      last = now;
+      $('calFill').style.width = `${(t / ms) * 100}%`;
+    }
+    return t >= ms;
+  };
+  $('calTitle').textContent = '步驟 1／2：放鬆表情';
+  game.controls.beginCalibration();
+  const okFace = await prog(2500, '請正對鏡頭，<b>放鬆、面無表情</b>，記錄你的自然表情…', () => !!v.latest.face);
+  game.controls.finishCalibration();
+  if (!okFace) { $('calText').innerHTML = '⚠️ 沒有清楚看到臉，將使用預設值（可在暫停選單重新校正）'; await wait(1500); }
+  $('calTitle').textContent = '步驟 2／2：手掌中心點';
+  $('calRing').style.display = 'block';
+  const xs: number[] = [], ys: number[] = [];
+  await prog(1800, '把<b>張開的手掌 ✋</b> 舉到胸前「最舒服的位置」並保持不動，這裡會成為移動搖桿的中心。', () => {
+    const h = v.latest.hands.find(h => h.gesture === 'Open_Palm');
+    if (h) { xs.push(h.x); ys.push(h.y); }
+    return !!h;
+  });
+  if (xs.length <= 5) { $('calText').innerHTML = '⚠️ 沒有偵測到張開的手掌，搖桿中心使用預設位置'; await wait(1500); }
+  if (xs.length > 5) {
+    const med = (a: number[]) => a.slice().sort((p, q) => p - q)[a.length >> 1];
+    // Clamp so the anchor never sits near the frame edge (would make one direction unreachable).
+    game.controls.cal.palmX = Math.min(0.7, Math.max(0.3, med(xs)));
+    game.controls.cal.palmY = Math.min(0.72, Math.max(0.35, med(ys)));
+  }
+  $('calRing').style.display = 'none';
+  $('calText').innerHTML = '校正完成！🎉';
+  await wait(600);
+  drawing = false;
+  show('calib', false);
+}
+
+async function enterGame() {
+  await game.start(picked, continuing);
+  show('help');
+  game.paused = true;
+}
+
+$('helpClose').onclick = () => { show('help', false); game.paused = false; };
+$('btnHelp').onclick = () => { show('help'); game.paused = true; };
+$('btnBook').onclick = () => { const p = game.player; if (game.hud.skillBookOpen) game.hud.closeSkillBook(); else game.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped); };
+$('sbClose').onclick = () => game.hud.closeSkillBook();
+const pause = (on: boolean) => { if (game.mode !== 'play') return; game.paused = on; show('pause', on); };
+$('btnPause').onclick = () => pause(true);
+$('btnResume').onclick = () => pause(false);
+$('btnTitle').onclick = () => { game.player.save(); location.reload(); };
+$('btnRecal').onclick = async () => { if (!game.vision) { pause(false); return; } show('pause', false); await calibrate(game.vision); game.paused = false; };
+window.addEventListener('keydown', e => {
+  if (e.key.toLowerCase() === 'h' && game?.mode === 'play') {
+    const open = $('help').classList.contains('hidden');
+    show('help', open); show('pause', false); game.paused = open;
+  }
+  if (e.key === 'Escape') {
+    if (!$('help').classList.contains('hidden')) { show('help', false); game.paused = false; }
+    else if (game.hud.skillBookOpen) game.hud.closeSkillBook();
+    else pause(!game.paused);
+  }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && game?.mode === 'play' && !game.paused) pause(true); });
+
+boot();
