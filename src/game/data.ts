@@ -144,9 +144,15 @@ export const MAX_LEVEL = 30;
 export const xpToNext = (l: number) => Math.floor(40 * Math.pow(l, 1.55) + 20);
 
 // ── Gesture bindings: the single place that documents the control scheme ──
+/** Skill weight decides which slots it may occupy: light/mid → single-hand number slots, ult → two-hand slot only. */
+export type Weight = 'light' | 'mid' | 'ult';
+export const weightOf = (s: SkillDef): Weight => (s.tier === 3 ? 'ult' : s.tier === 0 ? 'light' : 'mid');
+
+/** Ordered easiest/most reliable → hardest (README §2.4). Light skills get the easy signs, the ultimate needs two hands. */
 export const SLOT_BINDINGS = [
-  { slot: 0, gesture: 'Victory', label: '✌️ 比 YA', key: '1' },
-  { slot: 1, gesture: 'Pointing_Up', label: '☝️ 食指朝上', key: '2' },
-  { slot: 2, gesture: 'ILoveYou', label: '🤟 我愛你手勢', key: '3' },
-  { slot: 3, gesture: 'MouthOpen', label: '😮 張大嘴巴', key: '4' },
+  { slot: 0, sign: 'ONE', label: '☝️ 比 1', short: '1', key: '1', weight: 'light' as Weight },
+  { slot: 1, sign: 'TWO', label: '✌️ 比 2', short: '2', key: '2', weight: 'light' as Weight },
+  { slot: 2, sign: 'THREE', label: '🖖 比 3', short: '3', key: '3', weight: 'mid' as Weight },
+  { slot: 3, sign: 'SIX', label: '🤙 比 6', short: '6', key: '4', weight: 'mid' as Weight },
+  { slot: 4, sign: 'BOTH_UP', label: '🙌 雙手舉高', short: '🙌', key: '5', weight: 'ult' as Weight },
 ];

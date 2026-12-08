@@ -12,7 +12,7 @@ import { Player } from './Player';
 import { Monster, type MonsterHost } from './Monster';
 import { CLASSES, skillsOf, monsterById, monsterPoolAt, BOSS_SPAWNS, type ClassId, type SkillDef } from './data';
 import { HUD } from '../ui/HUD';
-import { Controls } from '../input/Controls';
+import { Controls, SIGN_SLOT } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
 import type { Tutorial } from './Tutorial';
@@ -159,13 +159,16 @@ export class Game implements MonsterHost {
   private playTick(dt: number) {
     const p = this.player;
     const it = this.controls.update();
-    if (this.controls.pressed('k') || this.controls.pressed('tab')) {
+    if (this.controls.pressed('k')) {
       if (this.hud.skillBookOpen) this.hud.closeSkillBook();
       else this.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped);
     }
 
     // camera control
     this.camYaw -= it.camYaw * dt;
+    if (Math.abs(it.camYaw) > 0.01) this.manualCamT = 2;
+    this.manualCamT -= dt;
+    if (!p.dead) this.updateTarget(it, dt);
     this.camDist = THREE.MathUtils.clamp(this.camDist + it.zoom * 1.2, 6, 22);
 
     if (p.dead) {
@@ -348,8 +351,19 @@ export class Game implements MonsterHost {
     this.hud.flashSlot(key);
     // Auto-aim: gestures can't aim precisely, so every attack snaps to the nearest enemy in reach.
     const aimRange = Math.max(s.range ?? 6, 8) + 4;
-    const target = this.nearestTarget(p.pos, aimRange);
+    // Locked target wins if it is reasonably in reach; otherwise fall back to the nearest enemy.
+    const lockD = this.lock ? this.lock.pos.distanceTo(p.pos) : Infinity;
+    const target = this.lock && lockD <= aimRange + 6 ? this.lock : this.nearestTarget(p.pos, aimRange);
     if (target) p.yaw = Math.atan2(target.pos.x - p.pos.x, target.pos.z - p.pos.z);
+    // Melee magnetism (God of War / Batman style): close a small gap so swings don't whiff.
+    if (target && s.kind === 'melee') {
+      const d = Math.hypot(target.pos.x - p.pos.x, target.pos.z - p.pos.z) - target.radius;
+      const reach = (s.range ?? 2.5) - 0.3;
+      if (d > reach && d < 4.5) {
+        const step = (d - reach) / 4, dir = new THREE.Vector3(target.pos.x - p.pos.x, 0, target.pos.z - p.pos.z).normalize();
+        for (let k = 1; k <= 4; k++) this.later.push({ at: now + k * 0.025, fn: () => { p.pos.addScaledVector(dir, step); this.world.collide(p.pos, 0.5); p.pos.y = heightAt(p.pos.x, p.pos.z); } });
+      }
+    }
     p.root.rotation.y = p.yaw;
     const dur = p.anim.once(s.anim || 'Interact', basic ? 1.5 : 1.25);
     p.actionUntil = now + Math.min(dur * 0.6, basic ? 0.35 : 0.6);
@@ -388,7 +402,12 @@ export class Game implements MonsterHost {
       case 'projectile': {
         const n = s.count ?? 1, spread = s.spread ?? 0;
         let dir = fwd;
-        if (target) dir = new THREE.Vector3(target.pos.x - pos.x, 0, target.pos.z - pos.z).normalize();
+        if (target) {
+          // Lead the target: aim where it will be when the projectile arrives.
+          const t = target.pos.distanceTo(pos) / (s.speed ?? 24);
+          const aim = target.pos.clone().addScaledVector(target.vel, Math.min(t, 1.2));
+          dir = new THREE.Vector3(aim.x - pos.x, 0, aim.z - pos.z).normalize();
+        }
         for (let i = 0; i < n; i++) {
           const a = n > 1 ? (i / (n - 1) - 0.5) * spread : 0;
           const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
@@ -793,10 +812,94 @@ export class Game implements MonsterHost {
     }
   }
 
+  // ───────────────────────── targeting ─────────────────────────
+  lock: Monster | null = null;
+  private manualPick = false;
+  private manualCamT = 0;
+  private reticle: THREE.Group | null = null;
+
+  private targetable(m: Monster | null, range = 30): m is Monster {
+    return !!m && m.alive && !!m.root.parent && m.state !== 'spawn' && m.pos.distanceTo(this.player.pos) < range;
+  }
+
+  /**
+   * Soft lock (Zelda Z-target / Souls lock-on, but automatic): keep the current target while valid, bosses in 25 m
+   * take priority unless the player picked manually, otherwise score by distance + angle from facing.
+   * Time: O(monsters)
+   */
+  private updateTarget(it: ReturnType<Controls['update']>, dt: number) {
+    const p = this.player;
+    if (!this.targetable(this.lock)) { this.lock = null; this.manualPick = false; }
+    const boss = [...this.bossAlive.values()].find(b => this.targetable(b, 25));
+    if (boss && this.lock !== boss && !this.manualPick) this.lock = boss;
+    if (!this.lock) this.lock = this.pickTarget(18);
+    // Safety override: something is in our face while the lock is far away.
+    if (this.lock && !this.lock.def.boss && this.lock.pos.distanceTo(p.pos) > 12) {
+      const close = this.nearestTarget(p.pos, 3);
+      if (close) this.lock = close;
+    }
+    if (it.target) this.cycleTarget();
+    // Boss camera (Monster Hunter target cam): ease behind the hero facing the boss, unless the player is steering.
+    if (this.lock?.def.boss && this.manualCamT <= 0 && this.lock.pos.distanceTo(p.pos) < 35) {
+      const want = Math.atan2(p.pos.x - this.lock.pos.x, p.pos.z - this.lock.pos.z);
+      const d = Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw));
+      this.camYaw += d * Math.min(1, dt * 1.5);
+    }
+    this.updateReticle(dt);
+  }
+
+  private pickTarget(range: number): Monster | null {
+    const p = this.player;
+    let best: Monster | null = null, bs = Infinity;
+    for (const m of this.monsters) {
+      if (!this.targetable(m, range)) continue;
+      const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z;
+      const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - p.yaw), Math.cos(Math.atan2(dx, dz) - p.yaw)));
+      const score = Math.hypot(dx, dz) + ang * 4 - (m.def.boss ? 100 : 0);
+      if (score < bs) { bs = score; best = m; }
+    }
+    return best;
+  }
+
+  /** Next target clockwise on screen (camera-relative). Time: O(n log n) */
+  cycleTarget() {
+    const p = this.player;
+    const cands = this.monsters.filter(m => this.targetable(m, 25));
+    this.onAction?.('target');
+    if (!cands.length) { this.hud.toast('附近沒有可以鎖定的目標'); return; }
+    const camFwd = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+    const angOf = (m: Monster) => { const a = Math.atan2(m.pos.x - p.pos.x, m.pos.z - p.pos.z) - camFwd; return Math.atan2(Math.sin(a), Math.cos(a)); };
+    cands.sort((a, b) => angOf(b) - angOf(a));
+    const i = this.lock ? cands.indexOf(this.lock) : -1;
+    this.lock = cands[(i + 1) % cands.length];
+    this.manualPick = true;
+    this.hud.toast(`🎯 鎖定：${this.lock.def.name}`);
+  }
+
+  private updateReticle(dt: number) {
+    if (!this.reticle) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff5c9a').multiplyScalar(2.2), transparent: true, opacity: 0.95, depthTest: false });
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), mat); gem.scale.y = 1.5;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 6, 32), mat); ring.rotation.x = Math.PI / 2;
+      g.add(gem, ring); g.renderOrder = 10;
+      this.world.scene.add(g);
+      this.reticle = g;
+    }
+    const r = this.reticle, m = this.lock;
+    r.visible = !!m;
+    if (!m) return;
+    r.position.set(m.pos.x, m.pos.y + m.height + 0.9 + Math.sin(this.now * 4) * 0.12, m.pos.z);
+    r.rotation.y += dt * 2.5;
+    r.scale.setScalar(m.def.boss ? 2.2 : 1);
+  }
+
   private updateMonsters(dt: number) {
     for (const m of this.monsters) {
       if (!m.root.parent) continue;   // still loading
+      const prev = m.pos.clone();
       m.update(dt, this, this.now);
+      if (dt > 0) m.vel.set((m.pos.x - prev.x) / dt, 0, (m.pos.z - prev.z) / dt);
       if (m.alive) this.world.collide(m.pos, m.radius);
     }
     // light separation so packs don't stack into one blob. Time: O(n^2) with n ≤ ~30
@@ -848,14 +951,15 @@ export class Game implements MonsterHost {
     const ch = this.vision ? this.controls.charge : null;
     if (ch && !p.dead) {
       const eq = p.equippedSkills();
-      const slot = ['Victory', 'Pointing_Up', 'ILoveYou', 'MouthOpen'].indexOf(ch.key);
+      const slot = SIGN_SLOT[ch.key] ?? -1;
       const s = slot >= 0 ? eq[slot] : null;
-      const icon = ch.key === 'Thumb_Up' ? '🧪' : s ? s.icon : '🔒';
+      const icon = ch.key === 'THUMB_UP' ? '🧪' : s ? s.icon : '🔒';
       const sp = p.pos.clone().setY(p.pos.y + 1.2).project(this.camera);
-      this.hud.chargeRing({ x: (sp.x * 0.5 + 0.5) * innerWidth, y: (-sp.y * 0.5 + 0.5) * innerHeight }, icon, ch.p, ch.key === 'Thumb_Up' ? 'potion' : s ? s.id : null);
+      this.hud.chargeRing({ x: (sp.x * 0.5 + 0.5) * innerWidth, y: (-sp.y * 0.5 + 0.5) * innerHeight }, icon, ch.p, ch.key === 'THUMB_UP' ? 'potion' : s ? s.id : null);
     } else this.hud.chargeRing(null, '', 0, null);
     const b = this.buffer;
-    if (b) {
+    if (this.controls.oneHandUp && this.vision) this.hud.bufferHint('🙌 再舉起另一隻手就能放大招！');
+    else if (b) {
       const c = b.cmd;
       const name = c.kind === 'dodge' ? '翻滾' : c.kind === 'potion' ? '喝藥水' : (p.equippedSkills()[c.slot]?.name ?? '');
       this.hud.bufferHint(`⏳ 下一招：${name}`);

@@ -36,6 +36,7 @@ if (y4m !== '-') {
 }
 await g(() => { window.__game.maxDt = 0.2; });
 await sleep(1500); await shot('05-tutorial');
+if (y4m !== '-') await g(() => { const G = window.__game; window.__seen = {}; G.vision.onFrame = (f) => { G.controls.onVision(f); for (const h of f.hands) { const k = `${h.canned}->${h.gesture}(${h.states.join('')})`; window.__seen[k] = (window.__seen[k] || 0) + 1; } }; });
 // ── training ground, driven by keyboard ──
 const tut = () => g(() => window.__game.tutorial ? window.__game.tutorial.i : 'done');
 const until = async (target, act, max = 40) => { for (let k = 0; k < max && (await tut()) === target; k++) await act(); };
@@ -43,10 +44,10 @@ await until(0, async () => { await page.keyboard.down('w'); await sleep(600); aw
 console.log('tut after move', await tut());
 await until(1, async () => { await page.keyboard.down('j'); await sleep(700); await page.keyboard.up('j'); });
 await shot('05b-tutorial-attack');
-for (const [step, key] of [[2, '1'], [3, '2'], [4, '3'], [5, '4'], [6, ' ']]) await until(step, async () => { await page.keyboard.press(key); await sleep(900); });
+for (const [step, key] of [[2, '1'], [3, '2'], [4, '3'], [5, '4'], [6, '5'], [7, 'Tab'], [8, ' ']]) await until(step, async () => { await page.keyboard.press(key); await sleep(900); });
 await g(() => { window.__game.player.hp = 10; });
-await until(7, async () => { await page.keyboard.press('r'); await sleep(900); });
-await until(8, async () => { await page.keyboard.down('e'); await sleep(700); await page.keyboard.up('e'); });
+await until(9, async () => { await page.keyboard.press('r'); await sleep(900); });
+await until(10, async () => { await page.keyboard.down('e'); await sleep(700); await page.keyboard.up('e'); });
 console.log('tut final', await tut());
 await sleep(1000); await shot('06-tutorial-done');
 // ── input buffer: skill pressed mid-attack must still fire ──
@@ -88,9 +89,9 @@ await sleep(2500);
 console.log('after loot', JSON.stringify(await info()));
 await page.keyboard.press('k'); await sleep(400); await shot('10-skillbook'); await page.keyboard.press('k');
 // ultimate showcase: equip & cast tier-3 if learned
-await g(() => { const G = window.__game; const p = G.player; p.learn('m_star'); p.learn('m_meteor'); p.equip('m_star', 2); p.equip('m_meteor', 3); G.refreshSkillBar(); p.mp = 999; Object.keys(p.cooldowns).forEach(k => p.cooldowns[k] = 0); const pp = p.pos; G.monsters.filter(m => m.alive && m.root.parent).forEach((m, k) => m.pos.set(pp.x + 4 + (k % 4), 0, pp.z + 2 + (k >> 2))); });
-await page.keyboard.press('3'); await sleep(900); await shot('11-ultimate'); await sleep(1500);
-await page.keyboard.press('4'); await sleep(700); await shot('12-meteor');
+await g(() => { const G = window.__game; const p = G.player; p.learn('m_star'); p.learn('m_meteor'); p.equip('m_star', 4); p.equip('m_meteor', 2); G.refreshSkillBar(); p.mp = 999; Object.keys(p.cooldowns).forEach(k => p.cooldowns[k] = 0); const pp = p.pos; G.monsters.filter(m => m.alive && m.root.parent).forEach((m, k) => m.pos.set(pp.x + 4 + (k % 4), 0, pp.z + 2 + (k >> 2))); });
+await page.keyboard.press('5'); await sleep(900); await shot('11-ultimate'); await sleep(1500);
+await page.keyboard.press('3'); await sleep(700); await shot('12-meteor');
 // boss arena
 await g(() => { const G = window.__game; G.player.pos.set(135, 0, -85); });
 await sleep(5000); await shot('13-boss');
@@ -106,5 +107,7 @@ await sleep(1500); await shot('15-death');
 await sleep(5000);
 console.log('respawned', JSON.stringify(await info()));
 await shot('16-respawn');
+if (y4m !== '-') console.log('SEEN', JSON.stringify(await g(() => window.__seen)));
+console.log('lock', await g(() => window.__game.lock?.def.name ?? null));
 console.log('ERRORS', errors.length); for (const e of [...new Set(errors)].slice(0, 40)) console.log(' ', e);
 await browser.close();
