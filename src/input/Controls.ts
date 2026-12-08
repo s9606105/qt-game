@@ -96,7 +96,7 @@ export class Controls {
 
   /** Expression trigger levels: calibrated neutral + tunable delta, never below a floor (so a bad calibration can't make them hair-trigger). */
   jawOnT() { return Math.max(0.42, this.cal.jaw + TUNING.jawDelta); }
-  browOnT() { return Math.max(0.45, this.cal.brow + TUNING.browDelta); }
+  browOnT() { return Math.max(0.3, this.cal.brow + TUNING.browDelta); }
   smileOnT() { return Math.max(0.5, this.cal.smile + TUNING.smileDelta); }
   /** Recent fired events (newest first) for the debug panel. */
   firedLog: { e: string; t: number }[] = [];
@@ -158,8 +158,10 @@ export class Controls {
       else if (face.jawOpen <= jawOnT) this.jawSince = 0;
       if (this.jawOn && face.jawOpen < jawOffT) this.jawOn = false;
       const browOnT = this.browOnT(), browOffT = browOnT - 0.2;
-      if (!this.browOn && face.browUp > browOnT) { if (!this.browSince) this.browSince = now; if (now - this.browSince > 150) { this.browOn = true; this.visEdges.add('BrowUp'); this.fire('BrowUp', now); } }
-      else if (face.browUp <= browOnT) this.browSince = 0;
+      // Keep 😲 apart from its neighbours: a wide-open mouth is 😮 (switch target) and a smile is 😊 — neither may also roll.
+      const browClear = face.jawOpen < jawOnT - 0.05 && !this.smileOn;
+      if (!this.browOn && browClear && face.browUp > browOnT) { if (!this.browSince) this.browSince = now; if (now - this.browSince > 120) { this.browOn = true; this.visEdges.add('BrowUp'); this.fire('BrowUp', now); } }
+      else if (face.browUp <= browOnT || !browClear) this.browSince = 0;
       if (this.browOn && face.browUp < browOffT) this.browOn = false;
       const smOn = this.smileOnT();
       this.smileOn = this.smileOn ? face.smile > smOn - 0.15 : face.smile > smOn;
