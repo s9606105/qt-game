@@ -16,7 +16,9 @@ import { MAPS, arrivalAt, routeTo, modelsOf, type MapDef, type MapId, type Porta
 import { NPC } from './NPC';
 import { QuestLog, type Change } from './QuestLog';
 import { questById, type QuestDef } from './quests';
-import { localStore, type SaveV3, type ClassRecord } from './Save';
+import { localStore, type SaveData, type ClassRecord, type PetsState } from './Save';
+import { Pet, type PetHost } from './Pet';
+import { PETS, petById, petForMonster, EGG_CHANCE, PET_XP_SHARE, PET_EVOLVE, type PetDef } from './pets';
 import { loadModel } from '../core/assets';
 import { HUD } from '../ui/HUD';
 import { Controls, SIGN_SLOT } from '../input/Controls';
@@ -25,7 +27,7 @@ import { toon, occluder } from '../render/toon';
 import type { Tutorial } from './Tutorial';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
-interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion'; skillId?: string; t: number; }
+interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion' | 'egg'; skillId?: string; petId?: string; t: number; }
 interface Later { at: number; fn: () => void; }
 /** One buffered command. Latest input wins, except a buffered dodge is never overwritten (survival first). */
 type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: number };
@@ -39,7 +41,7 @@ type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: numbe
  */
 const BUFFER_WINDOW = 0.6;
 
-export class Game implements MonsterHost {
+export class Game implements MonsterHost, PetHost {
   renderer: Renderer;
   world: World;
   camera: THREE.PerspectiveCamera;
@@ -55,6 +57,11 @@ export class Game implements MonsterHost {
   later: Later[] = [];
   /** Knockback velocity from rams and boss slams; decays fast and is added on top of normal movement. */
   private knockV = new THREE.Vector3();
+  /** Pet box (shared by every class) and the one pet following the hero. */
+  pets: PetsState = { owned: {}, active: null, eggs: [] };
+  pet: Pet | null = null;
+  private petShield = false;
+  private petPick = 0;
   clock = new THREE.Timer();
   now = 0;
   mode: 'menu' | 'play' = 'menu';
@@ -132,9 +139,10 @@ export class Game implements MonsterHost {
       this.classRecords = { ...save.classes };
       this.player.applyRecord(save.classes[cls]!);
       this.player.potions = save.shared.potions;
+      this.pets = structuredClone(save.shared.pets);
       this.quests.load(save.quests);
       this.bossKills = new Set(save.bossKills ?? []);
-    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); }
+    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
@@ -146,19 +154,21 @@ export class Game implements MonsterHost {
     const where: MapId = safe ? m : 'village', pos: [number, number] = safe ? at : MAPS.village.start;
     await this.enterMap(where, pos, false, Math.atan2(pos[0], pos[1]));
     if (!safe) this.hud.toast(`等級不足以待在「${MAPS[m].name}」，已送回櫻花村`);
+    await this.summonPet(this.pets.active);
     this.save();
     this.vfx.pillar(this.player.pos, CLASSES[cls].color, 10, 1.5);
     this.hud.banner(`${CLASSES[cls].name} 的冒險開始！`, '頭上有「！」的村民有任務可以接・按 H 查看手勢說明');
   }
 
   /** Full snapshot in the versioned save format (README §6). */
-  snapshot(): SaveV3 {
+  snapshot(): SaveData {
     const p = this.player;
+    if (this.pet) this.pets.owned[this.pet.def.id] = this.pet.toRecord();
     return {
-      v: 3, savedAt: Date.now(),
+      v: 4, savedAt: Date.now(),
       active: p.cls,
       classes: { ...this.classRecords, [p.cls]: p.toRecord() },
-      shared: { potions: p.potions },
+      shared: { potions: p.potions, pets: structuredClone(this.pets) },
       world: { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
       quests: this.quests.state,
       bossKills: [...this.bossKills],
@@ -236,6 +246,7 @@ export class Game implements MonsterHost {
     this.camYaw = p.yaw + Math.PI;
     this.camPos.set(p.pos.x + Math.sin(this.camYaw) * this.camDist, p.pos.y + 6, p.pos.z + Math.cos(this.camYaw) * this.camDist);
     this.camLook.copy(p.pos);
+    this.pet?.snapTo(p.pos, p.yaw);
     this.npcs = await Promise.all(def.npcs.map(n => new NPC(n).build()));
     for (const n of this.npcs) this.world.scene.add(n.root);
     this.spawnT = 0.5; this.portalBlockT = 1.5;
@@ -329,6 +340,7 @@ export class Game implements MonsterHost {
     } else {
       this.updateNpcs(dt, it);
       this.updatePlayer(dt, it);
+      this.updatePet(dt);
       this.checkPortals(dt);
     }
     this.tutorial?.update(it);
@@ -370,7 +382,7 @@ export class Game implements MonsterHost {
     if (dodging) {
       p.vel.multiplyScalar(Math.pow(0.02, dt));
     } else {
-      const sp = p.speed(now) * (acting ? 0.25 : 1);
+      const sp = p.speed(now) * this.petSpeedMul() * (acting ? 0.25 : 1);
       const target = wish.multiplyScalar(sp);
       p.vel.lerp(target, 1 - Math.pow(0.0005, dt));
     }
@@ -788,6 +800,8 @@ export class Game implements MonsterHost {
       this.vfx.burst(center.clone().setY(center.y + 0.3), m.def.color2 ?? m.def.color ?? '#c9a0ff', 24, 5, 0.6, 0.5, -6, 2);
       if (m.def.boss) { this.vfx.ring(center, '#ff6680', radius, 0.4); this.shake(0.4); }
       const p = this.player;
+      const pet = this.pet;
+      if (pet && Math.hypot(pet.pos.x - center.x, pet.pos.z - center.z) < radius + 0.3) { pet.hurt(0.12); if (pet.resting) this.hud.toast(`💤 ${pet.def.name} 累倒了，休息 10 秒`); }
       if (!p.dead && Math.hypot(p.pos.x - center.x, p.pos.z - center.z) < radius + 0.4) {
         const hit = this.now >= p.invulnUntil;
         this.hurtPlayer(dmg);
@@ -833,7 +847,14 @@ export class Game implements MonsterHost {
   private hurtPlayer(raw: number) {
     const p = this.player;
     if (p.dead || this.now < p.invulnUntil) { if (!p.dead) this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, 'MISS', 'miss'); return; }
-    const dmg = Math.max(1, Math.round((raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (0.9 + Math.random() * 0.2)));
+    if (this.petShield) {
+      // crab pets' bubble eats one whole hit
+      this.petShield = false; p.buffs = p.buffs.filter(b => b.id !== 'pet_bubble');
+      this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, '🫧 BLOCK', 'miss');
+      this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#9fe8ff', 30, 4, 0.6, 0.5);
+      return;
+    }
+    const dmg = Math.max(1, Math.round((raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (1 - this.petGuard()) * (0.9 + Math.random() * 0.2)));
     p.hp -= dmg;
     this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, `-${dmg}`, 'hurt');
     this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ff5577', 14, 4, 0.5, 0.4);
@@ -866,6 +887,11 @@ export class Game implements MonsterHost {
     this.gainXp(xp);
     this.questToasts(this.quests.onEvent({ type: 'kill', monster: m.def.id, map: this.map.id }));
     if (m.def.boss) this.questToasts(this.quests.onEvent({ type: 'boss', boss: m.def.id }));
+    // pet eggs: guaranteed on a boss's first defeat, very rare from its family otherwise; never a pet you already have
+    const egg = petForMonster(m.def.id);
+    const firstBoss = m.def.boss && !this.bossKills.has(m.def.id);
+    if (egg && !this.pets.owned[egg.id] && !this.pets.eggs.includes(egg.id) && !this.loot.some(l => l.petId === egg.id)
+      && (m.def.boss ? firstBoss : Math.random() < EGG_CHANCE)) this.dropLoot(m.pos.clone().add(new THREE.Vector3(-1, 0, 0.5)), 'egg', undefined, egg.id);
     if (m.def.boss) {
       this.bossKills.add(m.def.id);
       this.bossAlive.delete(m.def.id);
@@ -890,6 +916,7 @@ export class Game implements MonsterHost {
 
   private gainXp(xp: number) {
     const p = this.player;
+    this.petXp(xp);
     if (p.gainXp(xp)) {
       this.vfx.pillar(p.pos, '#ffe680', 14, 1.6, 1.5);
       this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ffe680', 120, 7, 0.8, 1.4, -2, 6);
@@ -978,6 +1005,7 @@ export class Game implements MonsterHost {
       page();
       return;
     }
+    if (n.def.id === 'petkeeper' && !offer) { this.renderPetHouse(); return; }
     if (offer) {
       if (!q.levelOk(offer)) { show(`（${offer.title}）<div class="obj">需要 Lv.${offer.minLevel} 才能接這個任務。</div>`, [bye], offer); return; }
       const lines = offer.offer;
@@ -1002,6 +1030,7 @@ export class Game implements MonsterHost {
     const r = d.reward, out = [`${r.xp} EXP`];
     if (r.potions) out.push(`藥水 ×${r.potions}`);
     if (r.scrollTier) out.push('技能卷軸');
+    if (r.pet) out.push(`寵物「${petById(r.pet)?.name}」`);
     return out.join('・');
   }
 
@@ -1028,6 +1057,123 @@ export class Game implements MonsterHost {
   }
   private closeDialog() { this.dlgActions = []; this.hud.dialog(null); }
 
+  // ───────────────────────── pets ─────────────────────────
+  /** Swap the following pet (null = none). Stores the old pet's level/XP first. Time: O(model build) */
+  async summonPet(id: string | null) {
+    if (this.pet) { this.pets.owned[this.pet.def.id] = this.pet.toRecord(); this.pet.dispose(this.world.scene); this.pet = null; }
+    this.petShield = false;
+    this.pets.active = id;
+    const def = id ? petById(id) : undefined;
+    const rec = id ? this.pets.owned[id] : undefined;
+    if (!def || !rec) { this.pets.active = null; this.hud.setPet(null); return; }
+    const pet = new Pet(def, rec).build();
+    pet.snapTo(this.player.pos, this.player.yaw);
+    this.world.scene.add(pet.root);
+    this.pet = pet;
+    this.vfx.burst(pet.pos.clone().setY(pet.pos.y + 0.6), def.color2, 30, 3, 0.5, 0.6);
+  }
+
+  /** Pet fights what the hero is fighting: the locked target, else the closest monster that is attacking us. */
+  private updatePet(dt: number) {
+    const pet = this.pet, p = this.player;
+    if (!pet) return;
+    let target: Monster | null = null;
+    if (this.lock?.alive && this.lock.pos.distanceTo(p.pos) < 16) target = this.lock;
+    else {
+      let best = 12;
+      for (const m of this.monsters) {
+        if (!m.alive || m.def.id === 'dummy' || (m.state !== 'chase' && m.state !== 'windup')) continue;
+        const d = m.pos.distanceTo(p.pos);
+        if (d < best) { best = d; target = m; }
+      }
+    }
+    pet.update(dt, p.pos, p.yaw, p.hp / p.maxHp, p.atk(this.now), p.dead ? null : target, this);
+    this.hud.setPet({ name: pet.def.name, level: pet.level, hp: pet.hp, xp: pet.xp / pet.xpNext, resting: pet.resting, skill: pet.def.skillName, color: pet.def.color });
+  }
+
+  private petXp(xp: number) {
+    const pet = this.pet;
+    if (!pet) return;
+    const r = pet.gainXp(xp * PET_XP_SHARE);
+    if (r.evolved) {
+      this.vfx.pillar(pet.pos, pet.def.color2, 10, 1.4);
+      this.hud.banner(`✨ ${pet.def.name} 進化了！`, `Lv.${pet.level}・${pet.stage === 2 ? '頭上出現了光環' : '長大了一點，戴上了蝴蝶結'}`);
+    } else if (r.ups) this.hud.toast(`🐾 ${pet.def.name} 升到 Lv.${pet.level}`, 'up');
+    if (r.ups) this.pets.owned[pet.def.id] = pet.toRecord();
+  }
+
+  private petActive(skill: string) { return this.pet && !this.pet.resting && this.pet.def.skill === skill ? this.pet : null; }
+  private petGuard() { const g = this.petActive('guard'); return g ? (g.def.boss ? 0.15 : 0.1) : 0; }
+  private petSpeedMul() { const w = this.petActive('wind'); return w ? (w.def.boss ? 1.12 : 1.08) : 1; }
+
+  petHit(m: Monster, dmg: number) {
+    if (!m.alive) return;
+    const n = Math.max(1, Math.round(dmg * (0.9 + Math.random() * 0.2) * (1 - m.armorNow(this.now))));
+    const killed = m.damage(n, this.now);
+    this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 0.1), this.camera, `🐾${n}`, '');
+    this.vfx.burst(m.pos.clone().setY(m.pos.y + m.height * 0.5), this.pet?.def.color2 ?? '#ffffff', 6, 3, 0.35, 0.3);
+    if (killed) this.onKill(m);
+  }
+  healHero(frac: number) { this.heal(this.player.maxHp * frac); this.vfx.burst(this.player.pos.clone().setY(this.player.pos.y + 1), '#a0ffb8', 20, 2, 0.5, 0.6, 2, 1); }
+  shieldHero() {
+    if (this.petShield) return;
+    this.petShield = true;
+    this.player.buffs.push({ id: 'pet_bubble', icon: '🫧', until: this.now + 3600 });
+  }
+  slow(m: Monster, seconds: number) { m.slowUntil = Math.max(m.slowUntil, this.now + seconds); }
+  dot(m: Monster, dmg: number, ticks: number, radius?: number) {
+    const at = m.pos.clone(), col = this.pet?.def.color2 ?? '#a8ff5a';
+    if (radius) this.vfx.ring(at, col, radius, 0.5);
+    for (let i = 1; i <= ticks; i++) this.later.push({ at: this.now + i * 0.8, fn: () => {
+      const hit = radius ? this.monsters.filter(x => x.alive && x.pos.distanceTo(at) < radius + x.radius) : m.alive ? [m] : [];
+      for (const x of hit) this.petHit(x, dmg);
+      if (radius) this.vfx.burst(at.clone().setY(at.y + 0.4), col, 14, radius, 0.5, 0.5, 1, 1);
+    } });
+  }
+  knock(m: Monster, from: THREE.Vector3, force: number) {
+    const d = new THREE.Vector3(m.pos.x - from.x, 0, m.pos.z - from.z);
+    if (d.lengthSq() > 1e-4) m.knock(d.normalize(), force);
+  }
+
+  /** Village pet house: hatch eggs, choose which pet follows you. Uses the same 比 1 / 比 2 choices as NPCs. */
+  private renderPetHouse() {
+    const box = this.pets, name = '小桃', title = '寵物屋';
+    if (box.eggs.length) {
+      const d = petById(box.eggs[0])!;
+      this.dlgActions = [() => this.hatch(d), () => this.dismiss()];
+      this.hud.dialog({ name, title, html: `哇，是「<b>${d.name}</b>」的蛋${d.boss ? '（Boss 寵物）' : ''}！已經在動了，要孵化嗎？<div class="obj">技能：${d.skillName}・${d.desc}</div>${box.eggs.length > 1 ? `<div class="obj">還有 ${box.eggs.length - 1} 顆蛋在等。</div>` : ''}`, opts: ['孵化！', '等等再說'] });
+      return;
+    }
+    const ids = Object.keys(box.owned);
+    if (!ids.length) {
+      this.dlgActions = [() => this.dismiss()];
+      this.hud.dialog({ name, title, html: `這裡是寵物屋！可是你還沒有寵物呢。<div class="obj">・幫小葵找回貓咪「麻糬」，牠就會想跟著你。</div><div class="obj">・打倒怪物有很低的機率掉出寵物蛋；每隻 Boss 第一次被打倒時一定會掉蛋。</div><div class="obj">・寵物會自動戰鬥，全職業共用。</div>`, opts: ['再見'] });
+      return;
+    }
+    const id = ids[this.petPick % ids.length], d = petById(id)!, r = this.pet?.def.id === id ? this.pet.toRecord() : box.owned[id];
+    const stage = r.level >= PET_EVOLVE[1] ? '完全進化' : r.level >= PET_EVOLVE[0] ? `第一次進化（Lv.${PET_EVOLVE[1]} 再進化）` : `Lv.${PET_EVOLVE[0]} 會進化`;
+    const following = box.active === id;
+    this.dlgActions = [
+      () => { this.summonPet(following ? null : id).then(() => { this.save(); this.renderPetHouse(); }); },
+      () => { this.petPick++; this.renderPetHouse(); },
+    ];
+    this.hud.dialog({
+      name, title,
+      html: `你的寵物（${ids.length} / ${PETS.length}）・全職業共用<div class="obj"><b style="color:${d.color === '#ffffff' ? '#a0a0c0' : d.color}">${d.name}</b>${d.boss ? ' 👑' : ''}　Lv.${r.level}・${stage}${following ? '・<b>跟著你中</b>' : ''}</div><div class="obj">技能：${d.skillName}・${d.desc}</div>`,
+      opts: [following ? `讓${d.name}休息` : `帶${d.name}出門`, ids.length > 1 ? '看下一隻' : '再見'],
+    });
+  }
+
+  private hatch(d: PetDef) {
+    this.pets.eggs = this.pets.eggs.filter(e => e !== d.id);
+    this.pets.owned[d.id] = { level: 1, xp: 0 };
+    this.hud.banner(`🎉 孵出了 ${d.name}！`, `技能「${d.skillName}」・${this.pets.active ? '想帶牠出門就在這裡切換' : '牠會跟著你一起冒險'}`);
+    this.vfx.pillar(this.player.pos, d.color2, 10, 1.3);
+    this.petPick = Object.keys(this.pets.owned).indexOf(d.id);
+    const go = this.pets.active ? Promise.resolve() : this.summonPet(d.id);
+    go.then(() => { this.save(); this.renderPetHouse(); });
+  }
+
   private accept(d: QuestDef) {
     this.quests.accept(d.id);
     this.hud.toast(`📜 接受任務：<b>${d.title}</b>`, 'quest');
@@ -1041,6 +1187,12 @@ export class Game implements MonsterHost {
     this.hud.banner(`任務完成：${d.title}`, `獲得 ${this.rewardText(d)}`);
     this.vfx.pillar(p.pos, '#ffe680', 10, 1.2);
     if (r.potions) p.potions += r.potions;
+    if (d.reward.pet && !this.pets.owned[d.reward.pet]) {
+      const pd = petById(d.reward.pet)!;
+      this.pets.owned[pd.id] = { level: 1, xp: 0 };
+      if (!this.pets.active) { this.pets.active = pd.id; this.summonPet(pd.id); }
+      setTimeout(() => this.hud.banner(`🐾 ${pd.name} 想跟著你冒險！`, `新寵物・技能「${pd.skillName}」・在村裡的寵物屋可以換寵物`), 2500);
+    }
     if (r.scrollTier) {
       const pool = skillsOf(p.cls).filter(s => s.tier === r.scrollTier);
       const unl = pool.filter(s => !p.learned[s.id]);
@@ -1084,9 +1236,18 @@ export class Game implements MonsterHost {
 
   private scrollGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 12);
   private potionGeo = new THREE.SphereGeometry(0.3, 16, 12);
-  private dropLoot(at: THREE.Vector3, kind: 'scroll' | 'potion', skillId?: string) {
+  dropLoot(at: THREE.Vector3, kind: 'scroll' | 'potion' | 'egg', skillId?: string, petId?: string) {
     const g = new THREE.Group();
-    if (kind === 'scroll') {
+    if (kind === 'egg') {
+      const d = petById(petId!)!;
+      const shell = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 14), toon({ color: '#fff8ee', emissive: d.color, emissiveIntensity: 0.35, rim: 0.9, rimColor: d.color2 }));
+      shell.scale.set(0.85, 1.1, 0.85);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.05, 6, 18), toon({ color: d.color, emissive: d.color, emissiveIntensity: 0.6 }));
+      band.rotation.x = Math.PI / 2;
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 6, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#ffb8e8', transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
+      beam.position.y = 3;
+      g.add(shell, band, beam);
+    } else if (kind === 'scroll') {
       const s = skillById(skillId!);
       // other-class scrolls wear that class's colour so the "rare" drop reads at a glance
       const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a', '#ff7ad8'][s.tier];
@@ -1104,7 +1265,7 @@ export class Game implements MonsterHost {
     }
     g.position.copy(at); g.position.y = heightAt(at.x, at.z) + 0.8;
     this.world.scene.add(g);
-    this.loot.push({ obj: g, kind, skillId, t: 0 });
+    this.loot.push({ obj: g, kind, skillId, petId, t: 0 });
     this.vfx.burst(g.position, '#fff6c0', 20, 3, 0.5, 0.6);
   }
 
@@ -1124,7 +1285,13 @@ export class Game implements MonsterHost {
       l.obj.position.y = base + Math.sin(l.t * 3) * 0.15;
       if (!p.dead && d < 1.3 && l.t > 0.6) {
         if (l.kind === 'potion') { p.potions++; this.hud.toast('🧪 撿到回復藥水'); }
-        else {
+        else if (l.kind === 'egg') {
+          const d = petById(l.petId!)!;
+          if (!this.pets.owned[d.id] && !this.pets.eggs.includes(d.id)) this.pets.eggs.push(d.id);
+          this.hud.banner(`🥚 撿到寵物蛋：${d.name}${d.boss ? '（Boss 寵物）' : ''}`, '帶回櫻花村的寵物屋，找小桃孵化');
+          this.vfx.pillar(p.pos, '#ffb8e8', 12, 1.4);
+          this.save();
+        } else {
           const s = skillById(l.skillId!);
           if (s.cls !== p.cls) {
             const rec = this.recordOf(s.cls);
@@ -1331,7 +1498,7 @@ export class Game implements MonsterHost {
 
   private updateHud() {
     const p = this.player, now = this.now;
-    this.hud.setVitals({ cls: p.def.name, color: p.def.color, level: p.level, hp: p.hp, maxHp: p.maxHp, mp: p.mp, maxMp: p.maxMp, xp: p.xp, xpNext: p.xpNext, potions: p.potions, buffs: p.buffs.map(b => `${b.icon}${Math.ceil(b.until - now)}s`) });
+    this.hud.setVitals({ cls: p.def.name, color: p.def.color, level: p.level, hp: p.hp, maxHp: p.maxHp, mp: p.mp, maxMp: p.maxMp, xp: p.xp, xpNext: p.xpNext, potions: p.potions, buffs: p.buffs.map(b => (b.until - now > 600 ? b.icon : `${b.icon}${Math.ceil(b.until - now)}s`)) });
     const cds: Record<string, number> = { basic: Math.max(0, (p.cooldowns.basic ?? 0) - now) / p.def.basic.cd, dodge: Math.max(0, p.dodgeReady - now) / 0.9 };
     const mpOk: Record<string, boolean> = {};
     for (const s of p.equippedSkills()) if (s) { cds[s.id] = Math.max(0, (p.cooldowns[s.id] ?? 0) - now) / s.cd; mpOk[s.id] = p.mp >= s.mp; }
@@ -1403,7 +1570,7 @@ export class Game implements MonsterHost {
     this.hud.worldTags(tags, this.camera);
     const dots: { x: number; z: number; c: string; r?: number }[] = [];
     for (const m of this.monsters) if (m.alive) dots.push({ x: m.pos.x, z: m.pos.z, c: m.def.boss ? '#ff2d6a' : '#ff6b6b', r: m.def.boss ? 6 : 3 });
-    for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : '#ff9ec7', r: 3.5 });
+    for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : l.kind === 'egg' ? '#ffffff' : '#ff9ec7', r: l.kind === 'egg' ? 5 : 3.5 });
     for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: this.player.level < MAPS[pt.to].minLevel ? '#ff8a8a' : '#7fd4ff', r: 6 });
     for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
     for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });

@@ -188,3 +188,11 @@ body.hurt #hurtFx { animation: hurt .4s; }
 #qlBody .empty { opacity: .6; text-align: center; }
 #fade { position: fixed; inset: 0; background: #fff6fb; opacity: 0; pointer-events: none; z-index: 40; transition: opacity .35s ease; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800; color: var(--ink); }
 #fade.on { opacity: 1; pointer-events: auto; }
+
+/* pet companion bar (v1.6) */
+#petBar { position: absolute; left: 22px; top: 106px; width: 210px; padding: 6px 10px 8px; background: rgba(255,255,255,.82); border-radius: 14px; box-shadow: 0 3px 10px rgba(0,0,0,.12); }
+#petBar .pn { display: flex; align-items: baseline; gap: 6px; font-weight: 800; font-size: 13px; color: #5a4a6a; }
+#petBar .pn small { font-weight: 600; font-size: 11px; color: #9a8aa8; }
+#petBar .bar { height: 9px; border-width: 2px; margin-top: 4px; }
+#petBar .pethp > div { background: linear-gradient(90deg, #8ee6a8, #4fcf8a); }
+#petBar.resting { opacity: .65; }

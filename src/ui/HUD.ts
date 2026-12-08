@@ -27,6 +27,18 @@ export class HUD {
 
   show(on: boolean) { this.root.classList.toggle('hidden', !on); }
 
+  /** Pet companion panel under the vitals; null hides it. */
+  setPet(p: { name: string; level: number; hp: number; xp: number; resting: boolean; skill: string; color: string } | null) {
+    const el = $('#petBar');
+    el.classList.toggle('hidden', !p);
+    if (!p) return;
+    el.classList.toggle('resting', p.resting);
+    $('#petName').textContent = `🐾 ${p.name} Lv.${p.level}${p.resting ? ' 💤' : ''}`;
+    $('#petSkill').textContent = p.skill;
+    $('#petHp').style.width = `${Math.round(p.hp * 100)}%`;
+    $('#petXp').style.width = `${Math.min(100, p.xp * 100)}%`;
+  }
+
   setVitals(p: { cls: string; color: string; level: number; hp: number; maxHp: number; mp: number; maxMp: number; xp: number; xpNext: number; potions: number; buffs: string[] }) {
     $('#lvl').textContent = `Lv.${p.level}`;
     $('#clsName').textContent = p.cls;

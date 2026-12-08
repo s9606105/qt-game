@@ -88,6 +88,7 @@ export const MAPS: Record<MapId, MapDef> = {
       { id: 'guard', name: '雷歐', title: '村莊守衛', model: 'Knight', x: 8, z: -46, yaw: 0, idle: '北邊是迷霧森林，再往裡面就是亡靈墓地。等級不夠可別亂闖！' },
       { id: 'florist', name: '小櫻', title: '花店老闆', model: 'Rogue_Hooded', x: 15, z: -8, yaw: -0.9, idle: '今天的櫻花也開得好漂亮～' },
       { id: 'hunter', name: '巴魯', title: '獵人', model: 'Barbarian', x: 44, z: 9, yaw: -1.6, idle: '東邊的草原史萊姆最多，練功就去那裡。' },
+      { id: 'petkeeper', name: '小桃', title: '寵物屋', model: 'Rogue_Hooded', scale: 0.85, x: -16, z: -2, yaw: 1.3, idle: '寵物屋歡迎你～' },
       { id: 'kid', name: '小葵', title: '村裡的小孩', model: 'Rogue_Hooded', scale: 0.72, x: -12, z: 10, yaw: 2.4, idle: '我長大也要當冒險者！' },
     ],
     start: [0, 9],

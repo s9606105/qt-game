@@ -30,13 +30,13 @@ const eyeGeo = new THREE.SphereGeometry(0.13, 16, 12);
 const shineGeo = new THREE.SphereGeometry(0.05, 8, 6);
 const cheekGeo = new THREE.CircleGeometry(0.12, 16);
 const eyeMat = toon({ color: '#2a1b3d', rim: 0 });
-const SHARED_GEO = new Set<THREE.BufferGeometry>([slimeBodyGeo, eyeGeo, shineGeo, cheekGeo, ...CREATURE_GEO]);
+export const SHARED_GEO = new Set<THREE.BufferGeometry>([slimeBodyGeo, eyeGeo, shineGeo, cheekGeo, ...CREATURE_GEO]);
 const shineMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 const cheekMat = new THREE.MeshBasicMaterial({ color: '#ff7fa8', transparent: true, opacity: 0.7, depthWrite: false });
 const crownMat = toon({ color: '#ffd84a', emissive: '#ffb800', emissiveIntensity: 0.6, rim: 0.6 });
 
 /** Chibi slime: glossy squishy body, big sparkly eyes, blush. Time: O(1) */
-function buildSlime(color: string, boss: boolean): THREE.Group {
+export function buildSlime(color: string, boss: boolean): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(slimeBodyGeo, toon({ color, rim: 0.7, rimColor: '#ffffff', transparent: true, opacity: 0.93 }));
   body.scale.set(0.75, 0.66, 0.75); body.position.y = 0.62; body.castShadow = true; body.name = 'body';
