@@ -122,8 +122,8 @@ async function calibrate(v: Vision) {
   $('calTitle').textContent = '步驟 2／2：手掌中心點';
   $('calRing').style.display = 'block';
   const xs: number[] = [], ys: number[] = [];
-  await prog(1800, '把<b>張開的手掌 ✋</b> 舉到胸前「最舒服的位置」並保持不動，這裡會成為移動搖桿的中心。', () => {
-    const h = v.latest.hands.find(h => h.gesture === 'Open_Palm');
+  await prog(1800, '把<b>張開的手掌 ✋（數字 5）</b> 舉到胸前「最舒服的位置」並保持不動，這裡會成為移動搖桿的中心。', () => {
+    const h = v.latest.hands.find(h => h.gesture === 'OPEN');
     if (h) { xs.push(h.x); ys.push(h.y); }
     return !!h;
   });

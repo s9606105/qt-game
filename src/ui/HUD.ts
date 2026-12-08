@@ -6,14 +6,15 @@
  */
 import * as THREE from 'three';
 import type { SkillDef } from '../game/data';
-import { SLOT_BINDINGS } from '../game/data';
+import { Player } from '../game/Player';
+import { SLOT_BINDINGS, weightOf } from '../game/data';
 import type { Controls } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const GESTURE_ZH: Record<string, string> = {
-  Open_Palm: '✋ 移動', Closed_Fist: '✊ 攻擊', Victory: '✌️ 技能1', Pointing_Up: '☝️ 技能2', ILoveYou: '🤟 技能3',
-  Thumb_Up: '👍 藥水', Thumb_Down: '👎', None: '…', MouthOpen: '😮 技能4', BrowUp: '😲 閃避',
+  OPEN: '✋ 移動', FIST: '✊ 攻擊', ONE: '☝️1 技能', TWO: '✌️2 技能', THREE: '🖖3 技能', SIX: '🤙6 技能',
+  EIGHT: '🔫8 換目標', THUMB_UP: '👍 藥水', NONE: '…', MouthOpen: '😮 換目標', BrowUp: '😲 閃避', BOTH_UP: '🙌 大招！',
 };
 
 export class HUD {
@@ -53,9 +54,10 @@ export class HUD {
     slots.forEach((s, i) => {
       const b = SLOT_BINDINGS[i];
       if (s) mk(s.id, s.icon, s.name, `${b.label} / ${b.key}`, levels[s.id]);
-      else mk(`empty${i}`, '🔒', '空欄位', `${b.label} / ${b.key}`);
+      else mk(`empty${i}`, '🔒', b.weight === 'ult' ? '大招欄' : '空欄位', `${b.label} / ${b.key}`);
     });
     mk('dodge', '💨', '翻滾閃避', '😲 挑眉 / Space');
+    mk('target', '🎯', '切換目標', '🔫 比 8 / 😮 / Tab');
     mk('potion', '🧪', '回復藥水', '👍 讚 / R');
     const cnt = document.createElement('div'); cnt.id = 'potionCount'; cnt.className = 'slv';
     bar.lastElementChild!.appendChild(cnt);
@@ -218,17 +220,19 @@ export class HUD {
     const render = () => {
       list.innerHTML = all.map(s => {
         const lv = learned[s.id];
-        const tier = s.tier === 0 ? '初始' : `掉落 T${s.tier}`;
+        const tier = (s.tier === 0 ? '初始' : `掉落 T${s.tier}`) + ' · ' + ({ light: '輕技能', mid: '中技能', ult: '大招' } as const)[weightOf(s)];
         return lv ? `<div class="sb ${picked === s.id ? 'picked' : ''}" data-id="${s.id}"><span class="i">${s.icon}</span><b>${s.name}</b> <small>Lv${lv} · ${tier} · MP${s.mp} · CD${s.cd}s</small><p>${s.desc}</p></div>`
           : `<div class="sb locked"><span class="i">❔</span><b>？？？</b> <small>${tier}</small><p>擊敗怪物有機率掉落此技能卷軸。</p></div>`;
       }).join('');
       slots.innerHTML = equipped.map((id, i) => {
         const s = all.find(x => x.id === id);
-        return `<div class="sbs" data-slot="${i}"><div>${SLOT_BINDINGS[i].label}</div><div class="i">${s ? s.icon : '—'}</div><div>${s ? s.name : '空'}</div></div>`;
+        const ok = picked ? Player.fits(picked, i) : true;
+        return `<div class="sbs ${ok ? '' : 'no'}" data-slot="${i}"><div>${SLOT_BINDINGS[i].label}</div><div class="i">${s ? s.icon : '—'}</div><div>${s ? s.name : '空'}</div></div>`;
       }).join('');
       list.querySelectorAll<HTMLElement>('.sb[data-id]').forEach(el => el.onclick = () => { picked = el.dataset.id!; render(); });
       slots.querySelectorAll<HTMLElement>('.sbs').forEach(el => el.onclick = () => {
         if (!picked) return;
+        if (!Player.fits(picked, Number(el.dataset.slot))) { this.toast('大招只能放在 🙌 雙手欄，一般技能不能放進大招欄'); return; }
         this.onEquip?.(picked, Number(el.dataset.slot));
         picked = null; render();
       });

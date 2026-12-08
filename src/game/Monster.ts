@@ -77,6 +77,8 @@ export class Monster {
   private bossSpecialT = 6;
   id = Math.random().toString(36).slice(2);
   lastHitBy = 0;
+  /** Estimated ground velocity (m/s), used for projectile lead. */
+  vel = new THREE.Vector3();
   private flashMats: THREE.MeshToonMaterial[] = [];
   private baseEm: THREE.Color[] = [];
 

@@ -12,12 +12,14 @@ import type { Intent } from '../input/Controls';
 interface Step { icon: string; title: string; text: string; key: string; need: number; kbd: string; }
 
 const STEPS: Step[] = [
-  { icon: '✋', title: '移動', text: '張開手掌，把手移出畫面上的虛線圈，角色就會往那個方向走；手放回圈內就停下。走到布丁旁邊吧！', key: 'move', need: 6, kbd: 'WASD' },
-  { icon: '✊', title: '普通攻擊', text: '握拳！握住不放會連續攻擊，並自動瞄準最近的敵人。打布丁 3 下。', key: 'basic', need: 3, kbd: 'J / 左鍵' },
-  { icon: '✌️', title: '技能 1', text: '比 YA 並維持到頭上的 ⭕ 轉滿，技能就會放出來。', key: 'slot0', need: 1, kbd: '1' },
-  { icon: '☝️', title: '技能 2', text: '食指朝上。小技巧：動作還沒做完時先比好手勢，會被「暫存」，前一招一結束就接著放。', key: 'slot1', need: 1, kbd: '2' },
-  { icon: '🤟', title: '技能 3', text: '比出「我愛你」手勢。這格現在可能是空的，之後打怪撿到的技能卷軸會自動裝進來。', key: 'slot2', need: 1, kbd: '3' },
-  { icon: '😮', title: '技能 4', text: '嘴巴張大，像喊「啊——」一樣。', key: 'slot3', need: 1, kbd: '4' },
+  { icon: '✋', title: '移動（比 5）', text: '五指張開，把手移出畫面上的虛線圈，角色就會往那個方向走；手放回圈內就停下。走到布丁旁邊吧！', key: 'move', need: 6, kbd: 'WASD' },
+  { icon: '✊', title: '普通攻擊（握拳）', text: '握拳！握住不放會連續攻擊，並自動打向頭上有 ◆ 的目標。打布丁 3 下。', key: 'basic', need: 3, kbd: 'J / 左鍵' },
+  { icon: '☝️', title: '輕技能 1（比 1）', text: '食指比 1，維持到頭上的 ⭕ 轉滿就會施放。', key: 'slot0', need: 1, kbd: '1' },
+  { icon: '✌️', title: '輕技能 2（比 2）', text: '比 2（YA）。小技巧：動作還沒做完時先比好，會被「暫存」，前一招一結束就接著放。', key: 'slot1', need: 1, kbd: '2' },
+  { icon: '🖖', title: '中技能 3（比 3）', text: '比 3：食指、中指、無名指（大拇指壓住小指）；用拇指扣住食指、伸出後三指的比法也可以。這格要靠打怪掉落的技能填滿。', key: 'slot2', need: 1, kbd: '3' },
+  { icon: '🤙', title: '中技能 4（比 6）', text: '比 6：大拇指和小指伸出、中間三指收起來。', key: 'slot3', need: 1, kbd: '4' },
+  { icon: '🙌', title: '大招（雙手舉高）', text: '兩隻手都張開，舉到畫面上方，維持到 ⭕ 轉滿。只有最強的 T3 技能能放在這格。', key: 'slot4', need: 1, kbd: '5' },
+  { icon: '🔫', title: '切換目標（比 8）', text: '比 8（拇指＋食指的 L 形），或張大嘴巴 😮，◆ 準星就會換到下一個敵人。Boss 出現時會自動優先鎖定。', key: 'target', need: 1, kbd: 'Tab' },
   { icon: '😲', title: '翻滾閃避', text: '用力挑眉做出驚訝臉！翻滾期間無敵，看到紅色圓圈時就靠它躲開。攻擊命中後也能立刻翻滾取消後搖。', key: 'dodge', need: 1, kbd: 'Space' },
   { icon: '👍', title: '喝藥水', text: '比讚。喝藥水時會短暫停下，戰鬥中要抓好時機。', key: 'potion', need: 1, kbd: 'R' },
   { icon: '↔️', title: '轉動鏡頭', text: '頭明顯轉向左邊或右邊，鏡頭就會跟著轉。轉頭回正就停。', key: 'cam', need: 1.2, kbd: 'Q / E' },

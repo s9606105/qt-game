@@ -4,10 +4,13 @@
  * Use case: Feeds Controls, which applies debounce/hysteresis before anything reaches gameplay.
  */
 import { FilesetResolver, GestureRecognizer, FaceLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import { readHand, type FingerState, type Sign } from './fingers';
 
 export interface HandSignal {
-  gesture: string;           // MediaPipe canned label: Open_Palm, Closed_Fist, Victory, Pointing_Up, ILoveYou, Thumb_Up, Thumb_Down, None
-  score: number;
+  gesture: Sign;             // Taiwanese number sign from our finger-state classifier (fingers.ts)
+  score: number;             // 0.6 + 0.4 × decision margin; ≥0.85 ≈ every finger far from its threshold
+  states: FingerState[];     // [thumb, index, middle, ring, pinky]
+  canned: string;            // MediaPipe's own label, kept as a second opinion for 👍 / ✊
   x: number; y: number;      // palm centre in *mirrored* screen space [0..1] (what the player sees)
   landmarks: NormalizedLandmark[];
   handed: string;
@@ -102,7 +105,13 @@ export class Vision {
         const ids = [0, 5, 9, 13, 17];
         let x = 0, y = 0; for (const k of ids) { x += lm[k].x; y += lm[k].y; }
         x /= ids.length; y /= ids.length;
-        hands.push({ gesture: g?.categoryName || 'None', score: g?.score ?? 0, x: 1 - x, y, landmarks: lm, handed: r.handedness[i]?.[0]?.categoryName ?? '' });
+        const read = readHand(lm);
+        let sign = read.sign, score = 0.6 + 0.4 * read.margin;
+        const canned = g?.categoryName || 'None', cs = g?.score ?? 0;
+        // Second opinion: MediaPipe's trained classifier is excellent at 👍 and ✊ specifically.
+        if (canned === 'Thumb_Up' && cs > 0.7 && (sign === 'FIST' || sign === 'NONE' || sign === 'THUMB_UP')) { sign = 'THUMB_UP'; score = Math.max(score, cs); }
+        else if (canned === 'Closed_Fist' && cs > 0.7 && sign === 'NONE') { sign = 'FIST'; score = Math.max(score, cs * 0.95); }
+        hands.push({ gesture: sign, score, states: read.states, canned, x: 1 - x, y, landmarks: lm, handed: r.handedness[i]?.[0]?.categoryName ?? '' });
       });
     } catch (e) { console.warn('[vision] gesture error', e); }
     let face: FaceSignal | null = null;

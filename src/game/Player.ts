@@ -4,7 +4,7 @@
  * Use case: Owned by Game; serialisable to localStorage so progress survives reloads.
  */
 import * as THREE from 'three';
-import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, skillById } from './data';
+import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, skillById, weightOf, SLOT_BINDINGS } from './data';
 import { instantiate, Animator } from '../core/assets';
 
 const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '1H_Sword', '2H_Sword',
@@ -24,7 +24,7 @@ export class Player {
   level = 1; xp = 0;
   hp = 1; mp = 1;
   learned: Record<string, number> = {};
-  equipped: (string | null)[] = [null, null, null, null];
+  equipped: (string | null)[] = [null, null, null, null, null];
   potions = 3;
   cooldowns: Record<string, number> = {};   // absolute game time when ready
   buffs: Buff[] = [];
@@ -38,7 +38,7 @@ export class Player {
     this.def = CLASSES[cls];
     for (const s of skillsOf(cls).filter(s => s.starter)) this.learned[s.id] = 1;
     const starters = skillsOf(cls).filter(s => s.starter).map(s => s.id);
-    this.equipped = [starters[0] ?? null, starters[1] ?? null, null, null];
+    this.equipped = [starters[0] ?? null, starters[1] ?? null, null, null, null];
     this.hp = this.maxHp; this.mp = this.maxMp;
   }
 
@@ -81,16 +81,30 @@ export class Player {
   learn(id: string): 'new' | 'up' {
     if (this.learned[id]) { this.learned[id] = Math.min(10, this.learned[id] + 1); return 'up'; }
     this.learned[id] = 1;
-    const empty = this.equipped.indexOf(null);
-    if (empty >= 0) this.equipped[empty] = id;
+    this.autoEquip(id);
     return 'new';
   }
 
-  equip(id: string, slot: number) {
-    if (!this.learned[id]) return;
+  /** Slot rule: ult ⇄ two-hand slot only; light/mid → any single-hand slot (preferring their own weight). */
+  static fits(id: string, slot: number) {
+    const w = weightOf(skillById(id)), sw = SLOT_BINDINGS[slot].weight;
+    return w === 'ult' ? sw === 'ult' : sw !== 'ult';
+  }
+
+  private autoEquip(id: string) {
+    const w = weightOf(skillById(id));
+    const order = SLOT_BINDINGS.filter(b => b.weight === w).concat(SLOT_BINDINGS.filter(b => b.weight !== w));
+    for (const b of order) if (Player.fits(id, b.slot) && !this.equipped[b.slot]) { this.equipped[b.slot] = id; return; }
+  }
+
+  /** @return false when the slot can't hold this skill (e.g. an ultimate on a one-hand sign). */
+  equip(id: string, slot: number): boolean {
+    if (!this.learned[id] || !Player.fits(id, slot)) return false;
     const prev = this.equipped.indexOf(id);
-    if (prev >= 0) this.equipped[prev] = this.equipped[slot];
+    const displaced = this.equipped[slot];
+    if (prev >= 0) this.equipped[prev] = displaced && Player.fits(displaced, prev) ? displaced : null;
     this.equipped[slot] = id;
+    return true;
   }
 
   save() {
@@ -105,7 +119,12 @@ export class Player {
 
   applySave(d: SaveData) {
     this.level = d.level; this.xp = d.xp; this.learned = { ...this.learned, ...d.learned };
-    this.equipped = d.equipped; this.potions = d.potions; this.quest = d.quest ?? 0; this.kills = d.kills ?? 0;
+    // v1 saves had 4 slots with no weight rules → re-seat everything that was equipped.
+    this.equipped = [null, null, null, null, null];
+    const prev = (d.equipped ?? []).filter((x): x is string => !!x && !!this.learned[x]);
+    if (d.equipped?.length === 5) d.equipped.forEach((id, i) => { if (id && this.learned[id] && Player.fits(id, i)) this.equipped[i] = id; });
+    else prev.forEach(id => this.autoEquip(id));
+    this.potions = d.potions; this.quest = d.quest ?? 0; this.kills = d.kills ?? 0;
     this.hp = this.maxHp; this.mp = this.maxMp;
   }
 }
