@@ -11,10 +11,10 @@ import { heightAt } from '../world/terrain';
 import { ALL_WEAPONS } from './Player';
 import type { NpcDef } from '../world/maps';
 
-const PROPS: Record<string, string[]> = { elder: ['Spellbook'], guard: ['1H_Sword', 'Round_Shield'], hunter: ['Mug'], florist: [], kid: [], botanist: ['Spellbook_open'], traveler: ['Knife'], diver: ['Knife'], smith: ['2H_Axe'], squire: ['1H_Sword', 'Round_Shield'], miko: ['2H_Staff'] };
+const PROPS: Record<string, string[]> = { elder: ['Spellbook'], guard: ['1H_Sword', 'Round_Shield'], hunter: ['Mug'], florist: [], kid: [], botanist: ['Spellbook_open'], traveler: ['Knife'], diver: ['Knife'], smith: ['2H_Axe'], squire: ['1H_Sword', 'Round_Shield'], miko: ['2H_Staff'], petkeeper: ['Mug'] };
 
 /** Procedural cat: owned geometry/materials, disposed with the NPC. Time: O(1) */
-function buildCat(): THREE.Group {
+export function buildCat(): THREE.Group {
   const g = new THREE.Group();
   const fur = toon({ color: '#ffd6a0', rim: 0.6 }), dark = toon({ color: '#3a2a3a', rim: 0 }), pink = toon({ color: '#ff9ec7', rim: 0 });
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 16), fur); body.scale.set(1, 0.8, 1.3); body.position.y = 0.38;

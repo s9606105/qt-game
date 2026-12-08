@@ -27,7 +27,7 @@ export interface QuestDef {
   progress: string;           // dialogue while active
   complete: string[];         // dialogue on turn-in
   objectives: Objective[];
-  reward: { xp: number; potions?: number; scrollTier?: number };
+  reward: { xp: number; potions?: number; scrollTier?: number; /** pet id given on turn-in */ pet?: string };
 }
 
 const SLIMES = ['slime_g', 'slime_p', 'slime_b'];
@@ -181,9 +181,9 @@ export const QUESTS: QuestDef[] = [
     id: 'side_cat', kind: 'side', title: '走失的麻糬', giver: 'kid',
     offer: ['嗚嗚……我的貓咪「麻糬」跑到草原去了。', '牠最喜歡湖邊了，可以幫我找找看嗎？'],
     progress: '麻糬應該在草原北邊的湖附近……',
-    complete: ['麻糬！你回來了！', '謝謝大哥哥／大姊姊！這個給你！'],
+    complete: ['麻糬！你回來了！', '謝謝大哥哥／大姊姊！這個給你！', '……咦？麻糬好像很喜歡你耶，讓牠跟著你去冒險吧！'],
     objectives: [{ type: 'talk', text: '在草原找到麻糬', npc: 'cat', map: 'meadow', line: '喵～（麻糬蹭了蹭你的腳，好像願意回家了）' }],
-    reward: { xp: 100, potions: 1 },
+    reward: { xp: 100, potions: 1, pet: 'mochi' },
   },
   {
     id: 'side_hunt', kind: 'side', title: '史萊姆討伐令', giver: 'hunter', requires: ['main1'], repeatable: true,
