@@ -18,7 +18,11 @@ export interface SkillDef {
   heal?: number;           // fraction of max HP
   slow?: number;           // seconds of slow applied
   color: string; anim: string;
-  starter?: boolean; tier: 0 | 1 | 2 | 3;   // drop tier (0 = starter only)
+  starter?: boolean; tier: 0 | 1 | 2 | 3 | 4;   // drop tier (0 = starter only, 4 = Lv.30+ maps)
+  /** Tier-4 skills pick their weight explicitly: true = two-hand ultimate slot, otherwise a mid slot. */
+  ult?: boolean;
+  /** Reserved for class advancement (轉職): which advanced branch this skill will belong to. Unused in v1.6. */
+  branch?: string;
 }
 
 export interface ClassDef {
@@ -40,6 +44,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'k_guard', cls: 'knight', name: '鐵壁守護', icon: '🏰', desc: '8 秒內受到傷害減半，並回復少量生命。', kind: 'buff', mp: 18, cd: 15, duration: 8, buff: { def: 0.5 }, heal: 0.15, color: '#8fd0ff', anim: 'Blocking', tier: 1 }),
   S({ id: 'k_quake', cls: 'knight', name: '大地裂斬', icon: '⛰️', desc: '重劈地面，前方大範圍爆裂。', kind: 'meteor', mp: 22, cd: 8, dmg: 3.2, radius: 5.5, range: 5, color: '#ffb36b', anim: '2H_Melee_Attack_Chop', tier: 2 }),
   S({ id: 'k_judg', cls: 'knight', name: '天劍審判', icon: '⚔️', desc: '召喚聖劍從天而降，連續轟擊周圍。', kind: 'rain', mp: 40, cd: 20, dmg: 2.2, radius: 8, ticks: 10, color: '#fffbd0', anim: 'Cheer', tier: 3 }),
+  S({ id: 'k_sanct', cls: 'knight', name: '聖域結界', icon: '🔆', desc: '展開聖光結界，連續 3 次淨化周圍並回復生命。', kind: 'nova', mp: 30, cd: 10, dmg: 1.7, radius: 7, ticks: 3, heal: 0.12, color: '#fff2a0', anim: 'Spellcast_Raise', tier: 4 }),
+  S({ id: 'k_starsword', cls: 'knight', name: '星劍天降', icon: '🗡️', desc: '無數光之劍從天而降，覆蓋超大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 3.0, radius: 10, ticks: 14, color: '#fff8d8', anim: 'Cheer', tier: 4, ult: true }),
   // ── 狂戰士 Barbarian ──
   S({ id: 'b_leap', cls: 'barbarian', name: '跳躍重擊', icon: '🦘', desc: '跳向敵人並砸地造成範圍傷害。', kind: 'leap', mp: 12, cd: 5, dmg: 2.0, range: 10, radius: 3.8, color: '#ff9a6b', anim: 'Jump_Full_Short', starter: true, tier: 0 }),
   S({ id: 'b_roar', cls: 'barbarian', name: '戰吼', icon: '📣', desc: '10 秒內攻擊力提升 40%，震退周圍敵人。', kind: 'buff', mp: 15, cd: 14, duration: 10, buff: { atk: 0.4 }, dmg: 0.6, radius: 5, color: '#ff6b6b', anim: 'Cheer', starter: true, tier: 0 }),
@@ -47,6 +53,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'b_throw', cls: 'barbarian', name: '飛斧投擲', icon: '🪓', desc: '扇形擲出 3 把飛斧。', kind: 'projectile', mp: 12, cd: 3, dmg: 1.8, count: 3, spread: 0.5, speed: 22, range: 20, radius: 1.2, color: '#ffd59a', anim: 'Throw', tier: 1 }),
   S({ id: 'b_quake', cls: 'barbarian', name: '震地', icon: '💥', desc: '猛擊大地，大範圍傷害並使敵人緩速。', kind: 'nova', mp: 24, cd: 9, dmg: 2.8, radius: 6.5, slow: 3, color: '#ff8a4c', anim: '2H_Melee_Attack_Chop', tier: 2 }),
   S({ id: 'b_rage', cls: 'barbarian', name: '狂神降臨', icon: '🔥', desc: '12 秒攻擊力翻倍、移速提升，並爆發火焰。', kind: 'buff', mp: 40, cd: 25, duration: 12, buff: { atk: 1.0, speed: 0.35 }, dmg: 2.5, radius: 6, color: '#ff4040', anim: 'Cheer', tier: 3 }),
+  S({ id: 'b_titan', cls: 'barbarian', name: '泰坦踏擊', icon: '🦶', desc: '高高躍起，落地震出巨大衝擊波並緩速。', kind: 'leap', mp: 30, cd: 9, dmg: 4.0, range: 14, radius: 6.5, slow: 3, color: '#ff9a4c', anim: 'Jump_Full_Short', tier: 4 }),
+  S({ id: 'b_inferno', cls: 'barbarian', name: '煉獄迴旋', icon: '🌋', desc: '燃起烈焰連轉 8 圈，捲入周圍所有敵人。', kind: 'nova', mp: 60, cd: 24, dmg: 1.9, radius: 7.5, ticks: 8, color: '#ff5a2a', anim: '2H_Melee_Attack_Spinning', tier: 4, ult: true }),
   // ── 魔法師 Mage ──
   S({ id: 'm_fire', cls: 'mage', name: '火球術', icon: '🔥', desc: '發射會爆炸的火球。', kind: 'projectile', mp: 10, cd: 2.5, dmg: 2.0, speed: 20, range: 24, radius: 2.8, color: '#ff8a3c', anim: 'Spellcast_Shoot', starter: true, tier: 0 }),
   S({ id: 'm_frost', cls: 'mage', name: '冰霜新星', icon: '❄️', desc: '冰環擴散，傷害並緩速周圍敵人。', kind: 'nova', mp: 14, cd: 6, dmg: 1.3, radius: 5.5, slow: 3, color: '#9fe7ff', anim: 'Spellcast_Raise', starter: true, tier: 0 }),
@@ -54,6 +62,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'm_heal', cls: 'mage', name: '治癒之光', icon: '💖', desc: '回復 40% 最大生命。', kind: 'heal', mp: 20, cd: 12, heal: 0.4, color: '#a0ffb8', anim: 'Spellcast_Long', tier: 1 }),
   S({ id: 'm_meteor', cls: 'mage', name: '隕石術', icon: '☄️', desc: '召喚隕石砸向目標區域。', kind: 'meteor', mp: 28, cd: 9, dmg: 4.2, radius: 5.5, range: 16, color: '#ff6a3c', anim: 'Spellcast_Long', tier: 2 }),
   S({ id: 'm_star', cls: 'mage', name: '星辰風暴', icon: '🌠', desc: '無數星辰墜落，覆蓋大範圍。', kind: 'rain', mp: 45, cd: 22, dmg: 1.8, radius: 9, ticks: 16, color: '#b8a0ff', anim: 'Spellcasting', tier: 3 }),
+  S({ id: 'm_blizzard', cls: 'mage', name: '暴風雪', icon: '🌨️', desc: '召喚暴風雪，冰晶持續落下並緩速敵人。', kind: 'rain', mp: 34, cd: 11, dmg: 1.3, radius: 8, ticks: 14, slow: 2, color: '#bfefff', anim: 'Spellcasting', tier: 4 }),
+  S({ id: 'm_eclipse', cls: 'mage', name: '月蝕魔砲', icon: '🌑', desc: '凝聚月蝕之力，對目標區域造成毀滅性爆炸。', kind: 'meteor', mp: 65, cd: 24, dmg: 9.0, radius: 8.5, range: 18, color: '#c79bff', anim: 'Spellcast_Long', tier: 4, ult: true }),
   // ── 遊俠 Rogue ──
   S({ id: 'r_multi', cls: 'rogue', name: '散射箭', icon: '🏹', desc: '扇形射出 5 支箭。', kind: 'projectile', mp: 9, cd: 2.5, dmg: 1.2, count: 5, spread: 0.7, speed: 34, range: 24, radius: 1.0, color: '#b6ff9a', anim: '1H_Ranged_Shoot', starter: true, tier: 0 }),
   S({ id: 'r_roll', cls: 'rogue', name: '翻滾射擊', icon: '💨', desc: '向後翻滾拉開距離並反擊 3 箭。', kind: 'dash', mp: 10, cd: 5, dmg: 1.2, range: -7, radius: 0, count: 3, color: '#9affd8', anim: 'Dodge_Backward', starter: true, tier: 0 }),
@@ -61,6 +71,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'r_pierce', cls: 'rogue', name: '穿雲箭', icon: '🎯', desc: '貫穿一直線上所有敵人的強力箭矢。', kind: 'projectile', mp: 14, cd: 4, dmg: 3.4, speed: 46, range: 32, radius: 1.3, pierce: true, color: '#e8ffb0', anim: '1H_Ranged_Shoot', tier: 1 }),
   S({ id: 'r_shadow', cls: 'rogue', name: '影襲', icon: '🌑', desc: '化為殘影瞬斬附近 4 個敵人。', kind: 'chain', mp: 22, cd: 8, dmg: 2.6, count: 4, range: 14, color: '#8a6bff', anim: 'Dualwield_Melee_Attack_Stab', tier: 2 }),
   S({ id: 'r_rain', cls: 'rogue', name: '箭雨', icon: '🌧️', desc: '向天空齊射，箭雨覆蓋大範圍。', kind: 'rain', mp: 40, cd: 20, dmg: 1.6, radius: 8.5, ticks: 20, color: '#d0ffa0', anim: '1H_Ranged_Shooting', tier: 3 }),
+  S({ id: 'r_phantom', cls: 'rogue', name: '幻影連射', icon: '🎇', desc: '分身同時射出 9 支追風箭，扇形覆蓋前方。', kind: 'projectile', mp: 26, cd: 6, dmg: 1.7, count: 9, spread: 1.3, speed: 40, range: 28, radius: 1.1, color: '#c8ffd8', anim: '1H_Ranged_Shoot', tier: 4 }),
+  S({ id: 'r_meteor', cls: 'rogue', name: '流星箭雨', icon: '💫', desc: '射向天際的一箭化為流星箭雨，長時間轟炸大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 2.3, radius: 9.5, ticks: 24, color: '#e0ffb0', anim: '1H_Ranged_Shooting', tier: 4, ult: true }),
 ];
 
 const basic = (cls: ClassId, o: Partial<SkillDef>): SkillDef => ({ id: `${cls}_basic`, cls, name: '普通攻擊', icon: '✊', desc: '', mp: 0, tier: 0, color: '#ffffff', kind: 'melee', cd: 0.55, dmg: 1, ...o } as SkillDef);
@@ -100,7 +112,7 @@ export const skillById = (id: string) => SKILLS.find(s => s.id === id)!;
 export const skillsOf = (cls: ClassId) => SKILLS.filter(s => s.cls === cls);
 
 // ── Monsters ──
-export type MonsterKind = 'slime' | 'skeleton' | 'mushroom' | 'ghost' | 'golem';
+export type MonsterKind = 'slime' | 'skeleton' | 'mushroom' | 'ghost' | 'golem' | 'crab' | 'fox' | 'sheep';
 export interface MonsterDef {
   id: string; name: string; kind: MonsterKind; model?: string; color?: string;
   level: number; hp: number; atk: number; xp: number; speed: number; scale: number;
@@ -112,8 +124,14 @@ export interface MonsterDef {
   tint?: string;           // recolour a skeleton model (e.g. icy / starlit variants)
   armor?: number;          // 0..1 damage reduction (golems)
   /** Signature move so each family plays differently, not just a recolour. */
-  special?: 'spores' | 'blink' | 'quake' | 'volley';
-  bossSkill?: 'queen' | 'knight' | 'mushking' | 'golemking' | 'witch';
+  special?: 'spores' | 'blink' | 'quake' | 'volley'
+    /** crab: every 3rd swing it hides in its shell (heavy armor), then rams the player */
+    | 'shell'
+    /** fox: leaves burning patches behind while chasing */
+    | 'firetrail'
+    /** sheep / sky knight: telegraphed charge that knocks the player back */
+    | 'ram';
+  bossSkill?: 'queen' | 'knight' | 'mushking' | 'golemking' | 'witch' | 'crabking' | 'foxqueen' | 'skylord' | 'eclipse';
 }
 
 export const MONSTERS: MonsterDef[] = [
@@ -139,12 +157,37 @@ export const MONSTERS: MonsterDef[] = [
   { id: 'ghost_star', name: '星夜幽靈', kind: 'ghost', color: '#d8c8ff', color2: '#ff9ef0', level: 25, hp: 820, atk: 66, xp: 360, speed: 5.4, scale: 1.2, attackRange: 14, attackCd: 1.8, ranged: true, aggro: 19, dropTier: [2, 3], dropRate: 0.15, special: 'volley' },
   { id: 'golem_star', name: '星晶魔像', kind: 'golem', color: '#8e86b8', color2: '#ffd36b', level: 26, hp: 1800, atk: 80, xp: 420, speed: 3, scale: 1.1, attackRange: 3.2, attackCd: 2.1, aggro: 15, dropTier: [3], dropRate: 0.13, armor: 0.35, special: 'quake' },
   { id: 'skel_star', name: '星辰法師', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#ffe9a8', level: 27, hp: 1100, atk: 76, xp: 430, speed: 4, scale: 1.1, attackRange: 14, attackCd: 2, ranged: true, aggro: 19, dropTier: [3], dropRate: 0.14, special: 'blink' },
+  // ── v1.6: 珊瑚海灣 ──
+  { id: 'crab_s', name: '寄居小蟹', kind: 'crab', color: '#ff8a6b', color2: '#ffe0c0', level: 30, hp: 1300, atk: 86, xp: 520, speed: 4.6, scale: 1, attackRange: 2.4, attackCd: 1.5, aggro: 15, dropTier: [3, 4], dropRate: 0.12, special: 'shell' },
+  { id: 'slime_sea', name: '海潮史萊姆', kind: 'slime', color: '#5fd8e0', level: 31, hp: 1250, atk: 88, xp: 530, speed: 4.8, scale: 1.35, attackRange: 2.4, attackCd: 1.3, aggro: 16, dropTier: [3], dropRate: 0.13 },
+  { id: 'ghost_jelly', name: '水母幽靈', kind: 'ghost', color: '#ffd0f0', color2: '#7fe8ff', level: 33, hp: 1150, atk: 92, xp: 570, speed: 5, scale: 1.15, attackRange: 14, attackCd: 1.9, ranged: true, aggro: 19, dropTier: [3, 4], dropRate: 0.14, special: 'volley' },
+  { id: 'crab_big', name: '珊瑚巨蟹', kind: 'crab', color: '#ff5f8a', color2: '#9ff0e0', level: 35, hp: 2100, atk: 102, xp: 660, speed: 4, scale: 1.45, attackRange: 2.8, attackCd: 1.7, aggro: 15, dropTier: [3, 4], dropRate: 0.14, armor: 0.2, special: 'shell' },
+  // ── v1.6: 熔岩火山 ──
+  { id: 'fox_s', name: '火狐', kind: 'fox', color: '#ff9a4a', color2: '#ffd060', level: 36, hp: 1600, atk: 106, xp: 690, speed: 6.2, scale: 1, attackRange: 2.3, attackCd: 1.2, aggro: 18, dropTier: [3, 4], dropRate: 0.13, special: 'firetrail' },
+  { id: 'slime_lava', name: '熔岩史萊姆', kind: 'slime', color: '#ff6a3a', level: 37, hp: 1750, atk: 110, xp: 720, speed: 4.6, scale: 1.4, attackRange: 2.4, attackCd: 1.4, aggro: 16, dropTier: [3], dropRate: 0.13 },
+  { id: 'ghost_fire', name: '火之精靈', kind: 'ghost', color: '#ffe0a0', color2: '#ff6a20', level: 39, hp: 1550, atk: 116, xp: 780, speed: 5.4, scale: 1.15, attackRange: 14, attackCd: 1.8, ranged: true, aggro: 19, dropTier: [3, 4], dropRate: 0.14, special: 'blink' },
+  { id: 'golem_lava', name: '熔岩魔像', kind: 'golem', color: '#5a4040', color2: '#ff7a20', level: 40, hp: 3100, atk: 124, xp: 820, speed: 3, scale: 1.1, attackRange: 3.2, attackCd: 2.1, aggro: 15, dropTier: [4], dropRate: 0.12, armor: 0.35, special: 'quake' },
+  // ── v1.6: 雲上天空城 ──
+  { id: 'sheep_s', name: '雲朵綿羊', kind: 'sheep', color: '#ffffff', color2: '#ffd8a8', level: 42, hp: 2300, atk: 128, xp: 870, speed: 4.4, scale: 1, attackRange: 2.6, attackCd: 1.7, aggro: 16, dropTier: [3, 4], dropRate: 0.13, special: 'ram' },
+  { id: 'skel_sky', name: '天空騎士', kind: 'skeleton', model: 'Skeleton_Warrior', tint: '#fff0b0', level: 43, hp: 2500, atk: 134, xp: 910, speed: 5, scale: 1.15, attackRange: 2.6, attackCd: 1.4, aggro: 18, dropTier: [4], dropRate: 0.12, special: 'ram' },
+  { id: 'ghost_wind', name: '風之精靈', kind: 'ghost', color: '#e8fff4', color2: '#7affc8', level: 44, hp: 2100, atk: 134, xp: 930, speed: 6, scale: 1.15, attackRange: 15, attackCd: 1.7, ranged: true, aggro: 20, dropTier: [3, 4], dropRate: 0.14, special: 'volley' },
+  { id: 'sheep_big', name: '雷雲綿羊', kind: 'sheep', color: '#d8d8f0', color2: '#ffe86a', level: 46, hp: 3300, atk: 144, xp: 1010, speed: 4.2, scale: 1.45, attackRange: 3, attackCd: 1.9, aggro: 16, dropTier: [4], dropRate: 0.13, armor: 0.15, special: 'ram' },
+  // ── v1.6: 月影深淵（各家族的菁英版）──
+  { id: 'slime_moon', name: '月影史萊姆', kind: 'slime', color: '#9f7aff', level: 48, hp: 3000, atk: 150, xp: 1100, speed: 5.2, scale: 1.45, attackRange: 2.5, attackCd: 1.2, aggro: 18, dropTier: [4], dropRate: 0.13 },
+  { id: 'crab_moon', name: '月影寄居蟹', kind: 'crab', color: '#7a6aff', color2: '#e0d0ff', level: 48, hp: 3200, atk: 152, xp: 1120, speed: 4.6, scale: 1.3, attackRange: 2.6, attackCd: 1.5, aggro: 17, dropTier: [4], dropRate: 0.13, armor: 0.2, special: 'shell' },
+  { id: 'fox_moon', name: '月影妖狐', kind: 'fox', color: '#c8b8ff', color2: '#ff7ae0', level: 49, hp: 3100, atk: 158, xp: 1160, speed: 6.6, scale: 1.1, attackRange: 2.4, attackCd: 1.1, aggro: 20, dropTier: [4], dropRate: 0.13, special: 'firetrail' },
+  { id: 'ghost_moon', name: '月影幽靈', kind: 'ghost', color: '#e0d0ff', color2: '#b07aff', level: 49, hp: 2800, atk: 158, xp: 1160, speed: 6, scale: 1.2, attackRange: 15, attackCd: 1.6, ranged: true, aggro: 20, dropTier: [4], dropRate: 0.14, special: 'volley' },
+  { id: 'golem_moon', name: '月影魔像', kind: 'golem', color: '#3a3058', color2: '#c79bff', level: 50, hp: 4800, atk: 166, xp: 1250, speed: 3.2, scale: 1.15, attackRange: 3.3, attackCd: 2, aggro: 16, dropTier: [4], dropRate: 0.13, armor: 0.35, special: 'quake' },
   { id: 'dummy', name: '訓練布丁', kind: 'slime', color: '#ffd27a', level: 1, hp: 999999, atk: 0, xp: 0, speed: 0, scale: 1.4, attackRange: 0, attackCd: 999, aggro: 0, dropTier: [], dropRate: 0 },
   { id: 'boss_slime', name: '史萊姆女王', kind: 'slime', color: '#ffb0e0', level: 10, hp: 2600, atk: 34, xp: 900, speed: 3.6, scale: 4.2, attackRange: 5, attackCd: 2.6, aggro: 24, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'queen' },
   { id: 'boss_skel', name: '亡靈騎士王', kind: 'skeleton', model: 'Skeleton_Warrior', level: 18, hp: 6000, atk: 48, xp: 2400, speed: 4.6, scale: 2.6, attackRange: 5, attackCd: 2.2, aggro: 26, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'knight' },
   { id: 'boss_mush', name: '蘑菇大王', kind: 'mushroom', color: '#ff4f6d', color2: '#fff2a8', level: 17, hp: 5000, atk: 52, xp: 2600, speed: 3.4, scale: 3.6, attackRange: 5, attackCd: 2.4, aggro: 24, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'mushking' },
   { id: 'boss_golem', name: '冰晶魔像王', kind: 'golem', color: '#dfeaff', color2: '#5fc8ff', level: 23, hp: 9000, atk: 78, xp: 4800, speed: 3.2, scale: 2.4, attackRange: 5.5, attackCd: 2.6, aggro: 26, dropTier: [3], dropRate: 1, boss: true, armor: 0.25, bossSkill: 'golemking' },
   { id: 'boss_witch', name: '星夜魔女', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#ffb8f0', level: 29, hp: 13000, atk: 96, xp: 9000, speed: 4.4, scale: 2.4, attackRange: 16, attackCd: 2, ranged: true, aggro: 30, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'witch' },
+  { id: 'boss_crab', name: '珊瑚蟹王', kind: 'crab', color: '#ff4f7a', color2: '#7ff0d8', level: 35, hp: 18000, atk: 120, xp: 14000, speed: 3.6, scale: 3.2, attackRange: 5, attackCd: 2.4, aggro: 26, dropTier: [4], dropRate: 1, boss: true, armor: 0.2, bossSkill: 'crabking' },
+  { id: 'boss_fox', name: '九尾焰狐', kind: 'fox', color: '#ffb060', color2: '#ff4a20', level: 41, hp: 24000, atk: 140, xp: 20000, speed: 6, scale: 2.8, attackRange: 5, attackCd: 2, aggro: 28, dropTier: [4], dropRate: 1, boss: true, bossSkill: 'foxqueen' },
+  { id: 'boss_sky', name: '天空騎士團長', kind: 'skeleton', model: 'Skeleton_Warrior', tint: '#ffe27a', level: 47, hp: 32000, atk: 160, xp: 28000, speed: 5, scale: 2.6, attackRange: 5, attackCd: 2, aggro: 28, dropTier: [4], dropRate: 1, boss: true, armor: 0.15, bossSkill: 'skylord' },
+  { id: 'boss_moon', name: '月蝕女王', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#b48aff', level: 50, hp: 45000, atk: 180, xp: 40000, speed: 4.6, scale: 2.6, attackRange: 17, attackCd: 1.8, ranged: true, aggro: 32, dropTier: [4], dropRate: 1, boss: true, bossSkill: 'eclipse' },
 ];
 export const monsterById = (id: string) => MONSTERS.find(m => m.id === id)!;
 
@@ -163,14 +206,16 @@ export function monsterPoolAt(x: number, z: number): string[] {
   return ['skel_mag', 'skel_war', 'skel_rog'];
 }
 
-export const MAX_LEVEL = 30;
+export const MAX_LEVEL = 50;
+/** Reserved for class advancement (轉職) — not active in v1.6. */
+export const ADVANCE_LEVEL = 30;
 /** XP to go from level L to L+1. */
 export const xpToNext = (l: number) => Math.floor(40 * Math.pow(l, 1.55) + 20);
 
 // ── Gesture bindings: the single place that documents the control scheme ──
 /** Skill weight decides which slots it may occupy: light/mid → single-hand number slots, ult → two-hand slot only. */
 export type Weight = 'light' | 'mid' | 'ult';
-export const weightOf = (s: SkillDef): Weight => (s.tier === 3 ? 'ult' : s.tier === 0 ? 'light' : 'mid');
+export const weightOf = (s: SkillDef): Weight => (s.tier === 3 || s.ult ? 'ult' : s.tier === 0 ? 'light' : 'mid');
 
 /** Ordered easiest/most reliable → hardest (README §2.4). Light skills get the easy signs, the ultimate needs two hands. */
 export const SLOT_BINDINGS = [

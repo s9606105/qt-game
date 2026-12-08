@@ -5,7 +5,8 @@
  *           Adding a map = adding one entry here (no engine code), which is also the shape a server would send later.
  */
 
-export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine';
+export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine'
+  | 'coralbay' | 'volcano' | 'skycity' | 'abyss';
 
 export interface Seg { a: [number, number]; b: [number, number]; }
 export interface Flat { x: number; z: number; r0: number; r1: number; h: number; }
@@ -44,11 +45,13 @@ export interface MapDef {
   sky: { top: string; mid: string; bottom: string; fog: string; fogNear: number; fogFar: number; hemi: string; ground: string; sun: number };
   foliage: { trees: number; cluster: number; sakura: number; leaf: string; leafHue: [number, number, number]; rocks: number; flowers: number; petals: boolean; bareTrees?: number;
     /** floating particles drifting around the player */
-    particles?: 'petal' | 'snow' | 'spore' | 'star';
+    particles?: 'petal' | 'snow' | 'spore' | 'star' | 'bubble' | 'ember' | 'feather' | 'moon';
     /** signature scenery so each map reads differently at a glance */
-    props?: { kind: 'mushroom' | 'crystal'; count: number; color: string; color2: string }[];
+    props?: { kind: 'mushroom' | 'crystal' | 'coral' | 'cloud'; count: number; color: string; color2: string }[];
     flowerColors?: string[] };
   village?: boolean;
+  /** Lake look: deep/shallow colours (sea, lava, void). Defaults to clear blue. */
+  water?: { deep: string; light: string };
   ruins?: { x: number; z: number; n: number; glow: string }[];
   /** Monster pools by distance from `spawnOrigin` (first band whose d is larger wins). Empty = safe zone. */
   spawnOrigin: [number, number];
@@ -242,9 +245,133 @@ export const MAPS: Record<MapId, MapDef> = {
     ],
     maxMonsters: 14,
     bosses: [{ id: 'boss_witch', x: 0, z: -60, label: '星之祭壇' }],
-    portals: [{ id: 'south', x: 0, z: 152, to: 'snowfield', toPortal: 'north', label: '→ 冰晶雪原' }],
+    portals: [
+      { id: 'south', x: 0, z: 152, to: 'snowfield', toPortal: 'north', label: '→ 冰晶雪原' },
+      { id: 'north', x: 0, z: -150, to: 'coralbay', toPortal: 'south', label: '→ 珊瑚海灣' },
+    ],
     npcs: [],
     start: [0, 140],
+  },
+
+  // ───────── v1.6: Lv.30–50 ─────────
+  coralbay: {
+    id: 'coralbay', name: '珊瑚海灣', subtitle: '寄居蟹與水母漂流的南國海岸', recLevel: 'Lv.30–36', minLevel: 28, seed: 113,
+    size: 460, playRadius: 180, base: 1.2, amp: 6, hills: 3,
+    flats: [{ x: 0, z: 168, r0: 10, r1: 24, h: 2 }, { x: -30, z: -80, r0: 22, r1: 38, h: 2 }, { x: 0, z: -168, r0: 10, r1: 24, h: 2 }],
+    lakes: [{ x: 115, z: -10, r: 55 }, { x: 70, z: 100, r: 30 }, { x: -120, z: 60, r: 22 }],
+    paths: [P(0, 170, -20, 60), P(-20, 60, -30, -80), P(-30, -80, 0, -170)],
+    palette: { grassA: '#f9dcae', grassB: '#f4cf98', grassDark: '#e2b47c', path: '#fff0d6', plaza: '#fff4e2', rock: '#d8ac84', bladeBase: '#5cb886', bladeTip: '#c8f5a8' },
+    sky: { top: '#2f9cff', mid: '#9fe0ff', bottom: '#fff1d6', fog: '#bfe6ff', fogNear: 90, fogFar: 340, hemi: '#fff2dc', ground: '#e8c898', sun: 2.2 },
+    foliage: { trees: 150, cluster: 0.15, sakura: 0, leaf: '#4fcf8a', leafHue: [0.38, 0.55, 0.5], rocks: 110, flowers: 700, petals: false, particles: 'bubble',
+      flowerColors: ['#ff9ec7', '#ffffff', '#7fe8ff'],
+      props: [{ kind: 'coral', count: 110, color: '#ff7aa8', color2: '#ffb8d0' }, { kind: 'coral', count: 60, color: '#5fe0d0', color2: '#b8fff0' }] },
+    water: { deep: '#1a8fd8', light: '#6fe8e8' },
+    ruins: [{ x: -30, z: -80, n: 10, glow: '#7fffe0' }],
+    spawnOrigin: [0, 170],
+    bands: [
+      { d: 110, pool: ['crab_s', 'slime_sea', 'crab_s'] },
+      { d: 220, pool: ['crab_s', 'ghost_jelly', 'slime_sea', 'crab_big'] },
+      { d: 1e9, pool: ['crab_big', 'ghost_jelly', 'crab_s'] },
+    ],
+    maxMonsters: 14,
+    bosses: [{ id: 'boss_crab', x: -30, z: -80, label: '珊瑚王座' }],
+    portals: [
+      { id: 'south', x: 0, z: 170, to: 'starshrine', toPortal: 'north', label: '→ 星之神殿' },
+      { id: 'north', x: 0, z: -170, to: 'volcano', toPortal: 'south', label: '→ 熔岩火山' },
+    ],
+    npcs: [
+      { id: 'diver', name: '珊娜', title: '海女', model: 'Rogue_Hooded', x: -14, z: 150, yaw: 2.6, idle: '浪花好舒服～不過小心寄居蟹，牠們縮進殼裡時什麼都打不動。' },
+    ],
+    start: [0, 158],
+  },
+
+  volcano: {
+    id: 'volcano', name: '熔岩火山', subtitle: '九尾焰狐盤踞的灼熱山脈', recLevel: 'Lv.36–42', minLevel: 33, seed: 131,
+    size: 440, playRadius: 172, base: 2.4, amp: 18, hills: 7,
+    flats: [{ x: 0, z: 162, r0: 10, r1: 24, h: 4 }, { x: 0, z: -80, r0: 22, r1: 40, h: 6 }, { x: 0, z: -162, r0: 10, r1: 24, h: 6 }],
+    lakes: [{ x: -85, z: 20, r: 26 }, { x: 80, z: -20, r: 22 }, { x: 60, z: 100, r: 14 }],
+    paths: [P(0, 164, -10, 60), P(-10, 60, 0, -80), P(0, -80, 0, -164)],
+    palette: { grassA: '#8a6a5e', grassB: '#9a7462', grassDark: '#5e4642', path: '#b88e70', plaza: '#c49a7c', rock: '#5e4848', bladeBase: '#4e3a34', bladeTip: '#ffa860' },
+    sky: { top: '#2a0e14', mid: '#8a3020', bottom: '#ffb070', fog: '#7a3a28', fogNear: 60, fogFar: 260, hemi: '#ffd0b0', ground: '#6a4a3c', sun: 1.9 },
+    foliage: { trees: 90, cluster: 0.1, sakura: 0, leaf: '#ff8a4a', leafHue: [0.05, 0.7, 0.55], rocks: 300, flowers: 400, petals: false, bareTrees: 0.7, particles: 'ember',
+      flowerColors: ['#ff6a20', '#ffd060'],
+      props: [{ kind: 'crystal', count: 100, color: '#3a2030', color2: '#ff6a20' }] },
+    water: { deep: '#ff3a10', light: '#ffd040' },
+    ruins: [{ x: 0, z: -80, n: 12, glow: '#ff7a30' }],
+    spawnOrigin: [0, 164],
+    bands: [
+      { d: 100, pool: ['fox_s', 'slime_lava', 'fox_s'] },
+      { d: 200, pool: ['fox_s', 'ghost_fire', 'slime_lava', 'golem_lava'] },
+      { d: 1e9, pool: ['golem_lava', 'ghost_fire', 'fox_s'] },
+    ],
+    maxMonsters: 14,
+    bosses: [{ id: 'boss_fox', x: 0, z: -80, label: '狐火神社' }],
+    portals: [
+      { id: 'south', x: 0, z: 164, to: 'coralbay', toPortal: 'north', label: '→ 珊瑚海灣' },
+      { id: 'north', x: 0, z: -164, to: 'skycity', toPortal: 'south', label: '→ 雲上天空城' },
+    ],
+    npcs: [
+      { id: 'smith', name: '葛倫', title: '火山鍛冶師', model: 'Barbarian', x: 14, z: 146, yaw: -2.6, idle: '這裡的火狐跑過的地方都會燒起來，別跟在牠屁股後面追！' },
+    ],
+    start: [0, 152],
+  },
+
+  skycity: {
+    id: 'skycity', name: '雲上天空城', subtitle: '漂浮在雲海上的騎士之城', recLevel: 'Lv.42–48', minLevel: 39, seed: 149,
+    size: 440, playRadius: 172, base: 3, amp: 7, hills: 4,
+    flats: [{ x: 0, z: 162, r0: 10, r1: 24, h: 4 }, { x: 0, z: -75, r0: 26, r1: 44, h: 5 }, { x: 0, z: 40, r0: 14, r1: 26, h: 4 }, { x: 0, z: -162, r0: 10, r1: 24, h: 5 }],
+    lakes: [{ x: -90, z: -30, r: 20 }, { x: 95, z: 30, r: 20 }],
+    paths: [P(0, 164, 0, 40), P(0, 40, 0, -75), P(0, -75, 0, -164)],
+    palette: { grassA: '#a8e8b4', grassB: '#98dcc4', grassDark: '#74bf9a', path: '#fff0c4', plaza: '#fff8e6', rock: '#d8ccf4', bladeBase: '#5cbf88', bladeTip: '#e8fff0' },
+    sky: { top: '#3a9cff', mid: '#bfe2ff', bottom: '#fff8ea', fog: '#d4ecff', fogNear: 100, fogFar: 380, hemi: '#f0f8ff', ground: '#c8e4f4', sun: 2.1 },
+    foliage: { trees: 140, cluster: 0.25, sakura: 0.35, leaf: '#9fe8b8', leafHue: [0.4, 0.45, 0.72], rocks: 80, flowers: 2200, petals: false, particles: 'feather',
+      flowerColors: ['#fff3a8', '#ffffff', '#ffd0e8'],
+      props: [{ kind: 'cloud', count: 70, color: '#ffffff', color2: '#ffe8b0' }] },
+    water: { deep: '#7fc8ff', light: '#ffffff' },
+    ruins: [{ x: 0, z: -75, n: 14, glow: '#ffe27a' }, { x: 0, z: 40, n: 8, glow: '#ffffff' }],
+    spawnOrigin: [0, 164],
+    bands: [
+      { d: 100, pool: ['sheep_s', 'ghost_wind', 'sheep_s'] },
+      { d: 210, pool: ['sheep_s', 'skel_sky', 'ghost_wind'] },
+      { d: 1e9, pool: ['skel_sky', 'sheep_big', 'ghost_wind'] },
+    ],
+    maxMonsters: 14,
+    bosses: [{ id: 'boss_sky', x: 0, z: -75, label: '天空王座' }],
+    portals: [
+      { id: 'south', x: 0, z: 164, to: 'volcano', toPortal: 'north', label: '→ 熔岩火山' },
+      { id: 'north', x: 0, z: -164, to: 'abyss', toPortal: 'south', label: '→ 月影深淵' },
+    ],
+    npcs: [
+      { id: 'squire', name: '艾琳', title: '見習天空騎士', model: 'Knight', x: 12, z: 146, yaw: -2.8, idle: '騎士團長大人他……自從月蝕那天起就變得好奇怪。' },
+    ],
+    start: [0, 152],
+  },
+
+  abyss: {
+    id: 'abyss', name: '月影深淵', subtitle: '月蝕女王沉睡的世界盡頭', recLevel: 'Lv.48–50', minLevel: 45, seed: 167,
+    size: 400, playRadius: 158, base: 2, amp: 10, hills: 5,
+    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 26, r1: 44, h: 3 }],
+    lakes: [{ x: -75, z: 40, r: 22 }, { x: 75, z: 40, r: 22 }, { x: 0, z: 60, r: 14 }],
+    paths: [P(0, 150, 20, 60), P(20, 60, 0, -60)],
+    palette: { grassA: '#5a4a8a', grassB: '#6a58a0', grassDark: '#3a2f60', path: '#8a7ab8', plaza: '#9a8ac8', rock: '#4a3f70', bladeBase: '#3a2e68', bladeTip: '#b89aff' },
+    sky: { top: '#0a0420', mid: '#3a1a6a', bottom: '#a050c0', fog: '#3a2a62', fogNear: 60, fogFar: 250, hemi: '#c8b4ff', ground: '#4a3a78', sun: 1.5 },
+    foliage: { trees: 100, cluster: 0.2, sakura: 0.3, leaf: '#8a6aff', leafHue: [0.74, 0.55, 0.55], rocks: 160, flowers: 1600, petals: false, bareTrees: 0.4, particles: 'moon',
+      flowerColors: ['#c79bff', '#ffffff', '#ff9ef0'],
+      props: [{ kind: 'crystal', count: 120, color: '#5a3a9a', color2: '#c79bff' }] },
+    water: { deep: '#1a0848', light: '#9a6aff' },
+    ruins: [{ x: 0, z: -60, n: 16, glow: '#c79bff' }],
+    spawnOrigin: [0, 150],
+    bands: [
+      { d: 90, pool: ['slime_moon', 'crab_moon', 'ghost_moon'] },
+      { d: 1e9, pool: ['fox_moon', 'ghost_moon', 'golem_moon', 'crab_moon', 'slime_moon'] },
+    ],
+    maxMonsters: 15,
+    bosses: [{ id: 'boss_moon', x: 0, z: -60, label: '月蝕祭壇' }],
+    portals: [{ id: 'south', x: 0, z: 150, to: 'skycity', toPortal: 'north', label: '→ 雲上天空城' }],
+    npcs: [
+      { id: 'miko', name: '月見', title: '月之巫女', model: 'Mage', x: -12, z: 134, yaw: 2.4, idle: '月亮被吃掉的那天，封印就鬆動了……' },
+    ],
+    start: [0, 138],
   },
 };
 

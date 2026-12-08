@@ -8,13 +8,14 @@ import { toon, cloneToon } from '../render/toon';
 import { instantiate, Animator } from '../core/assets';
 import type { MonsterDef } from './data';
 import { heightAt } from '../world/terrain';
-import { buildMushroom, buildGhost, buildGolem, CREATURE_GEO } from './creatures';
+import { buildMushroom, buildGhost, buildGolem, buildCrab, buildFox, buildSheep, CREATURE_GEO } from './creatures';
 
 export interface MonsterHost {
   playerPos: THREE.Vector3;
   playerAlive: boolean;
   /** Schedules an area hit on the player after `delay` seconds, showing a telegraph. */
-  telegraphHit(m: Monster, center: THREE.Vector3, radius: number, delay: number, dmg: number): void;
+  /** @param knock metres to shove the player away from the centre on hit (rams, boss slams) */
+  telegraphHit(m: Monster, center: THREE.Vector3, radius: number, delay: number, dmg: number, knock?: number): void;
   shootAtPlayer(m: Monster, from: THREE.Vector3, dmg: number, angle?: number, delay?: number): void;
   summon(m: Monster, id: string, n: number): void;
   playerSpot(spread: number): THREE.Vector3;
@@ -100,11 +101,20 @@ export class Monster {
   get pos() { return this.root.position; }
   get radius() { return 0.6 * this.def.scale; }
   get alive() { return this.state !== 'dead'; }
-  get height() { return ({ slime: 1.3, mushroom: 1.3, ghost: 2.1, golem: 2.6, skeleton: 2.4 })[this.def.kind] * this.def.scale; }
+  get height() { return ({ slime: 1.3, mushroom: 1.3, ghost: 2.1, golem: 2.6, skeleton: 2.4, crab: 1.3, fox: 1.5, sheep: 1.4 })[this.def.kind] * this.def.scale; }
+  /** Damage reduction right now: base armor, or heavy armor while a crab hides in its shell. */
+  armorNow(now: number) { return now < this.shellUntil ? 0.85 : (this.def.armor ?? 0); }
   /** Procedural families squash/float instead of playing skeletal clips. */
   get procedural() { return this.def.kind !== 'skeleton'; }
   private specialN = 0;
   private blinkT = 0;
+  private trailT = 0;
+  /** Fire patches dropped so far (play-test hook). */
+  trails = 0;
+  shellUntil = 0;
+  private lastNow = 0;
+  /** Active charge (ram/shell): hold in place until `start`, then slide to `to` over T seconds. */
+  private dash: { from: THREE.Vector3; to: THREE.Vector3; start: number; T: number } | null = null;
 
   async build() {
     const d = this.def;
@@ -112,6 +122,9 @@ export class Monster {
     else if (d.kind === 'mushroom') this.model = buildMushroom(d.color!, d.color2!, !!d.boss);
     else if (d.kind === 'ghost') this.model = buildGhost(d.color!, d.color2!);
     else if (d.kind === 'golem') this.model = buildGolem(d.color!, d.color2!, !!d.boss);
+    else if (d.kind === 'crab') this.model = buildCrab(d.color!, d.color2!, !!d.boss);
+    else if (d.kind === 'fox') this.model = buildFox(d.color!, d.color2!, !!d.boss);
+    else if (d.kind === 'sheep') this.model = buildSheep(d.color!, d.color2!, !!d.boss);
     else {
       const { root, clips } = await instantiate(this.def.model!);
       this.model = root;
@@ -140,7 +153,7 @@ export class Monster {
    * Time: O(1)
    */
   update(dt: number, host: MonsterHost, now: number) {
-    this.t += dt; this.stateT += dt;
+    this.t += dt; this.stateT += dt; this.lastNow = now;
     this.anim?.update(dt);
     const s = this.def.scale;
     if (this.state === 'spawn') {
@@ -168,7 +181,16 @@ export class Monster {
     let moving = false;
     const speed = this.def.speed * slow;
 
-    if (this.state === 'idle' || this.state === 'wander') {
+    if (this.dash) {
+      // committed charge: no steering, so a sidestep or roll beats it
+      const k = (now - this.dash.start) / this.dash.T;
+      if (k >= 0) {
+        this.pos.lerpVectors(this.dash.from, this.dash.to, Math.min(1, k));
+        moving = true;
+        if (k >= 1) { this.dash = null; this.setState('chase'); }
+      }
+      this.faceTo(new THREE.Vector3().subVectors(this.dash?.to ?? host.playerPos, this.pos), dt);
+    } else if (this.state === 'idle' || this.state === 'wander') {
       if (host.playerAlive && dist < this.def.aggro) this.setState('chase');
       else if (this.state === 'idle' && this.stateT > 2 + Math.random() * 3) {
         this.wanderTarget.set(this.home.x + (Math.random() - 0.5) * 14, 0, this.home.z + (Math.random() - 0.5) * 14);
@@ -189,19 +211,32 @@ export class Monster {
         const away = toP.clone().normalize().multiplyScalar(-8).applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.random() - 0.5) * 1.4);
         this.pos.add(away);
         host.puff(this.pos, this.def.color2 ?? '#ffffff');
+      } else if (this.def.special === 'ram' && dist > 5 && dist < 12 && now >= this.attackT) {
+        this.attackT = now + this.def.attackCd * 1.6;
+        this.setState('windup');
+        this.charge(host, host.playerPos.clone(), now, 0.7);
       } else if (dist <= this.def.attackRange && now >= this.attackT) {
         this.beginAttack(host, toP, dist, now);
       } else if (dist > this.def.attackRange * 0.8) {
         this.move(toP.normalize(), speed, dt); moving = true;
+
       } else {
         this.faceTo(toP, dt);
+      }
+      // fire foxes leave burning ground wherever they run or stand: never chase a fox in a straight line
+      if (this.def.special === 'firetrail' || this.def.bossSkill === 'foxqueen') {
+        if (now >= this.trailT) {
+          this.trailT = now + (this.def.boss ? 1.2 : 1.8);
+          this.trails++;
+          host.telegraphHit(this, this.pos.clone(), 1.8 * Math.min(2, this.def.scale), 1.0, Math.round(this.atk * 0.5));
+        }
       }
       if (this.def.boss) {
         this.bossSpecialT -= dt;
         if (this.bossSpecialT <= 0 && dist < 22) { this.bossSpecial(host); this.bossSpecialT = this.hp < this.maxHp * 0.5 ? 6 : 9; }
       }
     } else if (this.state === 'windup') {
-      if (this.stateT > (this.def.boss ? 1.4 : 0.9)) this.setState('chase');
+      if (this.stateT > (this.def.boss ? 1.4 : 0.9) && !this.dash) this.setState('chase');
     }
 
     // Visual life: slimes squash & bounce, skeletons blend run/idle.
@@ -233,6 +268,29 @@ export class Monster {
       const aL = body.getObjectByName('armL'), aR = body.getObjectByName('armR');
       if (aL) aL.rotation.x = -raise + step * 0.5; if (aR) aR.rotation.x = -raise - step * 0.5;
       const core = body.getObjectByName('core'); if (core) core.rotation.y += dt * 2;
+    } else if (this.def.kind === 'crab') {
+      const body = this.model!.getObjectByName('body')!;
+      const hidden = now < this.shellUntil;
+      body.position.y = hidden ? -0.25 : (moving ? Math.abs(Math.sin(this.t * 14)) * 0.06 : 0);
+      body.rotation.z = moving && !hidden ? Math.sin(this.t * 14) * 0.08 : 0;
+      const shell = body.getObjectByName('shell')!; shell.scale.setScalar(hidden ? 1.25 : 1);
+      const snap = this.state === 'windup' ? Math.abs(Math.sin(this.stateT * 18)) * 0.6 : Math.sin(this.t * 3) * 0.1;
+      const aL = body.getObjectByName('armL'), aR = body.getObjectByName('armR');
+      if (aL) { aL.rotation.x = -snap; aL.visible = !hidden; } if (aR) { aR.rotation.x = -snap; aR.visible = !hidden; }
+    } else if (this.def.kind === 'fox') {
+      const body = this.model!.getObjectByName('body')!;
+      const bound = moving ? Math.abs(Math.sin(this.t * 10)) : Math.abs(Math.sin(this.t * 2)) * 0.1;
+      body.position.y = bound * 0.35;
+      body.rotation.x = moving ? Math.sin(this.t * 10) * 0.12 : 0;
+      const tails = body.getObjectByName('tails')!;
+      tails.rotation.y = Math.sin(this.t * 3) * 0.35; tails.rotation.x = this.state === 'windup' ? -0.5 : 0;
+    } else if (this.def.kind === 'sheep') {
+      const body = this.model!.getObjectByName('body')!;
+      const hop = moving ? Math.abs(Math.sin(this.t * 8)) : Math.abs(Math.sin(this.t * 1.8)) * 0.1;
+      body.position.y = hop * 0.3;
+      body.rotation.x = this.dash ? 0.35 : 0;
+      const wool = body.getObjectByName('wool')!;
+      wool.scale.setScalar(this.state === 'windup' && !this.dash ? 1 + Math.min(1, this.stateT * 2) * 0.25 : 1 + Math.sin(this.t * 2) * 0.03);
     } else if (this.anim) {
       if (moving) this.anim.loop(this.state === 'wander' ? 'Walking_A' : 'Running_A', 0.2, slow);
       else this.anim.loop(this.state === 'chase' || this.state === 'windup' ? 'Idle_Combat' : 'Idle');
@@ -256,8 +314,15 @@ export class Monster {
       this.anim?.once('Spellcast_Shoot', 1);
       const from = this.pos.clone(); from.y += (this.def.kind === 'ghost' ? 1.4 : 1.6) * this.def.scale;
       // volley casters fan out 3 shots (5 for the witch): sidestep through the gaps instead of running away
-      const n = this.def.bossSkill === 'witch' ? 5 : this.def.special === 'volley' ? 3 : 1;
+      const n = this.def.bossSkill === 'eclipse' ? 7 : this.def.bossSkill === 'witch' ? 5 : this.def.special === 'volley' ? 3 : 1;
       for (let i = 0; i < n; i++) host.shootAtPlayer(this, from, this.atk, n > 1 ? (i / (n - 1) - 0.5) * 0.7 : 0);
+      return;
+    }
+    // hermit crabs: every 3rd swing, hide (armor 85%) and then burst out in a ram — hit it before or after, not during
+    if (this.def.special === 'shell' && this.specialN % 3 === 0) {
+      this.shellUntil = now + 1.4;
+      const to = this.pos.clone().add(toP.clone().normalize().multiplyScalar(Math.min(10, dist + 4)));
+      this.charge(host, to, now + 1.4, 0.45);
       return;
     }
     // Telegraph centred slightly ahead → player can step out (fair for slower gesture input).
@@ -270,6 +335,17 @@ export class Monster {
     // spore puffers: every 3rd swing also leaves a lingering cloud around themselves
     if (this.def.special === 'spores' && this.specialN % 3 === 0) host.telegraphHit(this, this.pos.clone(), 3.4 * this.def.scale, 1.3, Math.round(this.atk * 0.7));
     if (this.anim) this.anim.once(this.def.boss ? '2H_Melee_Attack_Chop' : 'Unarmed_Melee_Attack_Punch_A', this.def.boss ? 0.8 : 1);
+  }
+
+  /**
+   * Telegraphed charge: the landing circle appears now, the body slides there after `hold`, the hit knocks back.
+   * @param to landing point @param start game time when the slide begins @param T slide duration (s)
+   */
+  private charge(host: MonsterHost, to: THREE.Vector3, start: number, T: number) {
+    const hold = Math.max(0, start - this.lastNow) + 0.35;
+    this.dash = { from: this.pos.clone(), to: to.clone(), start: this.lastNow + hold, T };
+    host.telegraphHit(this, to.clone(), this.def.boss ? 4 : 2 + this.def.scale * 0.6, hold + T, Math.round(this.atk * 1.15), this.def.boss ? 7 : 4.5);
+    this.anim?.once('2H_Melee_Attack_Stab', 1);
   }
 
   private bossSpecial(host: MonsterHost) {
@@ -307,6 +383,56 @@ export class Monster {
         this.pos.set(this.home.x + Math.cos(a) * 10, 0, this.home.z + Math.sin(a) * 10);
         host.puff(this.pos, '#ff9ef0');
         if (low && this.phase % 2 === 0) host.summon(this, 'ghost_star', 2);
+        break;
+      }
+      case 'crabking': {
+        // shell up (85% armor) while bubble bombs fall on the player, then burst out in a knockback ram
+        this.shellUntil = this.lastNow + 2.4;
+        for (let i = 0; i < (low ? 7 : 5); i++) host.telegraphHit(this, host.playerSpot(i === 0 ? 0 : 7), 2.8, 1.0 + i * 0.25, this.atk);
+        this.charge(host, host.playerPos.clone(), this.lastNow + 2.4, 0.5);
+        if (low && this.phase % 2 === 0) host.summon(this, 'crab_s', 2);
+        break;
+      }
+      case 'foxqueen': {
+        // nine foxfires fanned wide + fire circles under the player; at low HP she also blinks away
+        const from = this.pos.clone(); from.y += 2.2 * this.def.scale * 0.5;
+        for (let i = 0; i < 9; i++) host.shootAtPlayer(this, from, Math.round(this.atk * 0.8), (i / 8 - 0.5) * 2.4, 0.5 + Math.abs(i - 4) * 0.06);
+        for (let i = 0; i < (low ? 4 : 2); i++) host.telegraphHit(this, host.playerSpot(i === 0 ? 0 : 5), 3.2, 1.4 + i * 0.3, this.atk);
+        if (low) {
+          host.puff(this.pos, '#ff6a20');
+          const a = Math.random() * Math.PI * 2;
+          this.pos.set(this.home.x + Math.cos(a) * 9, 0, this.home.z + Math.sin(a) * 9);
+          host.puff(this.pos, '#ff6a20');
+          if (this.phase % 2 === 0) host.summon(this, 'fox_s', 2);
+        }
+        break;
+      }
+      case 'skylord': {
+        // leap onto the player's spot, then a sword wave rolls outward in a line — roll sideways, not backwards
+        const land = host.playerPos.clone();
+        host.telegraphHit(this, land.clone(), 4.5, 1.2, this.atk * 1.3, 6);
+        const dir = new THREE.Vector3().subVectors(land, this.pos).setY(0).normalize();
+        this.dash = { from: this.pos.clone(), to: land.clone(), start: this.lastNow + 0.7, T: 0.5 };
+        this.anim?.once('Jump_Full_Short', 1);
+        for (let i = 1; i <= 4; i++) host.telegraphHit(this, land.clone().addScaledVector(dir, i * 4.5), 2.4, 1.5 + i * 0.18, this.atk);
+        setTimeout(() => this.alive && host.shake(0.45), 1200);
+        if (low && this.phase % 2 === 0) host.summon(this, 'skel_sky', 2);
+        break;
+      }
+      case 'eclipse': {
+        // the final boss borrows the earlier bosses' patterns in turn, faster at low HP
+        const k = this.phase % 3;
+        if (k === 0) for (let i = 0; i < (low ? 10 : 7); i++) host.telegraphHit(this, host.playerSpot(i === 0 ? 0 : 8), 2.6, 1.0 + i * 0.2, this.atk);
+        else if (k === 1) { host.telegraphHit(this, this.pos.clone(), 6, 1.0, this.atk * 1.1); host.telegraphHit(this, this.pos.clone(), 12, 2.0, this.atk * 0.9); setTimeout(() => this.alive && host.shake(0.5), 1000); }
+        else {
+          const from = this.pos.clone(); from.y += 2.4;
+          for (let i = 0; i < 11; i++) host.shootAtPlayer(this, from, Math.round(this.atk * 0.8), (i / 10 - 0.5) * 2.8, 0.4);
+          host.puff(this.pos, '#b48aff');
+          const a = Math.random() * Math.PI * 2;
+          this.pos.set(this.home.x + Math.cos(a) * 11, 0, this.home.z + Math.sin(a) * 11);
+          host.puff(this.pos, '#b48aff');
+        }
+        if (low && this.phase % 2 === 0) host.summon(this, this.phase % 4 === 0 ? 'ghost_moon' : 'slime_moon', 2);
         break;
       }
     }
