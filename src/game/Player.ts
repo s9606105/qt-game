@@ -11,8 +11,7 @@ export const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shiel
   '1H_Axe_Offhand', 'Barbarian_Round_Shield', '1H_Axe', '2H_Axe', 'Mug', 'Spellbook', 'Spellbook_open', '1H_Wand', '2H_Staff',
   'Knife_Offhand', '1H_Crossbow', '2H_Crossbow', 'Knife', 'Throwable'];
 
-/** Player part of the save (see Save.ts for the full versioned format). */
-export interface SaveData { cls: ClassId; level: number; xp: number; learned: Record<string, number>; equipped: (string | null)[]; potions: number; kills: number; }
+import type { ClassRecord } from './Save';
 
 export interface Buff { id: string; icon: string; until: number; atk?: number; def?: number; speed?: number; }
 
@@ -91,7 +90,7 @@ export class Player {
     return w === 'ult' ? sw === 'ult' : sw !== 'ult';
   }
 
-  private autoEquip(id: string) {
+  autoEquip(id: string) {
     const w = weightOf(skillById(id));
     const order = SLOT_BINDINGS.filter(b => b.weight === w).concat(SLOT_BINDINGS.filter(b => b.weight !== w));
     for (const b of order) if (Player.fits(id, b.slot) && !this.equipped[b.slot]) { this.equipped[b.slot] = id; return; }
@@ -107,14 +106,19 @@ export class Player {
     return true;
   }
 
-  applySave(d: SaveData) {
+  /** This class's own progress (potions are shared, see Game.snapshot). */
+  toRecord(): ClassRecord { return { level: this.level, xp: this.xp, learned: { ...this.learned }, equipped: [...this.equipped], kills: this.kills }; }
+
+  applyRecord(d: ClassRecord) {
     this.level = d.level; this.xp = d.xp; this.learned = { ...this.learned, ...d.learned };
     // v1 saves had 4 slots with no weight rules → re-seat everything that was equipped.
     this.equipped = [null, null, null, null, null];
     const prev = (d.equipped ?? []).filter((x): x is string => !!x && !!this.learned[x]);
     if (d.equipped?.length === 5) d.equipped.forEach((id, i) => { if (id && this.learned[id] && Player.fits(id, i)) this.equipped[i] = id; });
     else prev.forEach(id => this.autoEquip(id));
-    this.potions = d.potions; this.kills = d.kills ?? 0;
+    // skills stored while playing another class fill any empty fitting slot
+    for (const id of Object.keys(this.learned)) if (!this.equipped.includes(id)) this.autoEquip(id);
+    this.kills = d.kills ?? 0;
     this.hp = this.maxHp; this.mp = this.maxMp;
   }
 }

@@ -53,10 +53,20 @@ function buildClassCards() {
   });
 }
 
-$('btnNew').onclick = () => { continuing = false; show('title', false); show('classSel'); buildClassCards(); };
+const goNew = () => { continuing = false; show('confirmNew', false); show('title', false); show('classSel'); buildClassCards(); };
+// Overwriting is irreversible (one save slot holding every class), so ask first and say exactly what is lost.
+$('btnNew').onclick = () => {
+  const s = localStore.load();
+  if (!s) { goNew(); return; }
+  const list = (Object.keys(s.classes) as ClassId[]).map(c => `${CLASSES[c].name} Lv.${s.classes[c]!.level}`).join('、');
+  $('confirmText').innerHTML = `目前的存檔：<b>${list}</b>，主線完成 ${s.quests.done.filter(q => q.startsWith('main')).length} 章。<br>開始新冒險會<b>刪除所有職業的進度</b>，而且無法復原。`;
+  show('confirmNew');
+};
+$('btnConfirmNo').onclick = () => show('confirmNew', false);
+$('btnConfirmYes').onclick = goNew;
 $('btnCont').onclick = async () => {
   const s = localStore.load()!;
-  continuing = true; picked = s.player.cls;
+  continuing = true; picked = s.active;
   await game.preview(picked);
   show('title', false); show('ctrlSel');
 };

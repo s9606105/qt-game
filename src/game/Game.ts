@@ -11,12 +11,12 @@ import { heightAt, normalAt, WATER_LEVEL } from '../world/terrain';
 import { VFX } from './VFX';
 import { Player } from './Player';
 import { Monster, type MonsterHost } from './Monster';
-import { CLASSES, skillsOf, monsterById, type ClassId, type SkillDef } from './data';
+import { CLASSES, SKILLS, skillsOf, skillById, monsterById, type ClassId, type SkillDef } from './data';
 import { MAPS, arrivalAt, routeTo, modelsOf, type MapDef, type MapId, type Portal } from '../world/maps';
 import { NPC } from './NPC';
 import { QuestLog, type Change } from './QuestLog';
 import { questById, type QuestDef } from './quests';
-import { localStore, type SaveV2 } from './Save';
+import { localStore, type SaveV3, type ClassRecord } from './Save';
 import { loadModel } from '../core/assets';
 import { HUD } from '../ui/HUD';
 import { Controls, SIGN_SLOT } from '../input/Controls';
@@ -73,6 +73,11 @@ export class Game implements MonsterHost {
   private portalBlockT = 0;
   private talkingTo: NPC | null = null;
   private dismissed = new Set<string>();
+  /** Other classes' saved progress (the active class lives in `player`). See Save.ts ClassRecord. */
+  classRecords: Partial<Record<ClassId, ClassRecord>> = {};
+  private talkKey: string | null = null;
+  private crystalPick = 0;
+  private switching = false;
   private saveT = 0;
   private menuSpin = 0;
   private respawnAt = 0;
@@ -121,35 +126,83 @@ export class Game implements MonsterHost {
       await this.player.build();
       this.world.scene.add(this.player.root);
     }
-    if (save && save.player.cls === cls) {
-      this.player.applySave(save.player);
+    if (save && save.active === cls) {
+      this.classRecords = { ...save.classes };
+      this.player.applyRecord(save.classes[cls]!);
+      this.player.potions = save.shared.potions;
       this.quests.load(save.quests);
       this.bossKills = new Set(save.bossKills ?? []);
-    } else { localStore.clear(); this.quests.load(undefined); this.bossKills.clear(); }
+    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
     this.refreshSkillBar();
     const m = save && MAPS[save.world.map] ? save.world.map : 'village';
     const at: [number, number] = save ? [save.world.x, save.world.z] : MAPS.village.start;
-    await this.enterMap(m, at, false, Math.atan2(at[0], at[1]));
+    // Level protection also covers saves: an old save may sit in a map above this class's level
+    const safe = MAPS[m].minLevel <= this.player.level;
+    const where: MapId = safe ? m : 'village', pos: [number, number] = safe ? at : MAPS.village.start;
+    await this.enterMap(where, pos, false, Math.atan2(pos[0], pos[1]));
+    if (!safe) this.hud.toast(`等級不足以待在「${MAPS[m].name}」，已送回櫻花村`);
     this.save();
     this.vfx.pillar(this.player.pos, CLASSES[cls].color, 10, 1.5);
     this.hud.banner(`${CLASSES[cls].name} 的冒險開始！`, '頭上有「！」的村民有任務可以接・按 H 查看手勢說明');
   }
 
   /** Full snapshot in the versioned save format (README §6). */
-  snapshot(): SaveV2 {
+  snapshot(): SaveV3 {
     const p = this.player;
     return {
-      v: 2, savedAt: Date.now(),
-      player: { cls: p.cls, level: p.level, xp: p.xp, learned: p.learned, equipped: p.equipped, potions: p.potions, kills: p.kills },
+      v: 3, savedAt: Date.now(),
+      active: p.cls,
+      classes: { ...this.classRecords, [p.cls]: p.toRecord() },
+      shared: { potions: p.potions },
       world: { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
       quests: this.quests.state,
       bossKills: [...this.bossKills],
     };
   }
-  save() { if (this.player && this.mode === 'play' && !this.traveling) localStore.save(this.snapshot()); }
+  save() { if (this.player && this.mode === 'play' && !this.traveling && !this.switching) localStore.save(this.snapshot()); }
+
+  /** A class that has never been played starts at Lv.1 with its two starter skills. */
+  private recordOf(cls: ClassId): ClassRecord {
+    if (cls === this.player.cls) return this.player.toRecord();
+    const r = this.classRecords[cls];
+    if (r) return r;
+    const st = skillsOf(cls).filter(x => x.starter).map(x => x.id);
+    return { level: 1, xp: 0, learned: Object.fromEntries(st.map(id => [id, 1])), equipped: [st[0] ?? null, st[1] ?? null, null, null, null], kills: 0 };
+  }
+
+  /**
+   * Swap the hero to another class in place: stash this class's record, build the other model, restore its record.
+   * Shared (not per class): quests, potions, boss kills, position. Time: O(model clone) — models are pre-cached.
+   */
+  async switchClass(cls: ClassId) {
+    const old = this.player;
+    if (cls === old.cls || this.switching) return;
+    this.switching = true;
+    this.classRecords[old.cls] = old.toRecord();
+    const next = new Player(cls);
+    await next.build();
+    next.applyRecord(this.recordOf(cls));
+    next.potions = old.potions;
+    next.root.position.copy(old.pos); next.yaw = old.yaw; next.root.rotation.y = old.yaw;
+    this.world.scene.remove(old.root);
+    old.anim.mixer.stopAllAction();
+    old.root.traverse((o: any) => { if (o.isSkinnedMesh) o.skeleton?.dispose(); });
+    this.world.scene.add(next.root);
+    this.player = next;
+    this.buffer = null; this.hud.closeSkillBook();
+    this.switching = false;
+    this.refreshSkillBar();
+    this.vfx.pillar(next.pos, CLASSES[cls].color, 12, 1.5);
+    next.anim.once('Cheer', 1);
+    this.hud.banner(`切換成 ${CLASSES[cls].name}`, `Lv.${next.level}・技能 ${Object.keys(next.learned).length} 種（任務、藥水共用）`);
+    this.questToasts(this.quests.refresh());
+    // Switching happens at the village crystal today; this guard keeps level protection true if that ever changes
+    if (this.map.minLevel > next.level) { await this.enterMap('village', MAPS.village.start); this.hud.toast(`${CLASSES[cls].name} 等級不足，已送回櫻花村`); }
+    this.save();
+  }
 
   // ───────────────────────── maps ─────────────────────────
   /**
@@ -202,6 +255,16 @@ export class Game implements MonsterHost {
 
   private async travel(pt: Portal) {
     if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學，再出發冒險吧！'); this.portalBlockT = 3; return; }
+    const dest = MAPS[pt.to];
+    if (this.player.level < dest.minLevel) {
+      // Level protection: bounce the hero back off the gate instead of letting a Lv.1 wander into a Lv.24 map.
+      // Leaving toward an easier map is never blocked, because minLevel only rises along the portal graph.
+      this.hud.banner(`🔒 需要 Lv.${dest.minLevel}`, `「${dest.name}」建議 ${dest.recLevel}・${CLASSES[this.player.cls].name}目前 Lv.${this.player.level}`);
+      const p = this.player.pos, dx = p.x - pt.x, dz = p.z - pt.z, d = Math.hypot(dx, dz) || 1;
+      p.x = pt.x + (dx / d) * 4.5; p.z = pt.z + (dz / d) * 4.5; p.y = heightAt(p.x, p.z); this.player.vel.set(0, 0, 0);
+      this.portalBlockT = 1.2;
+      return;
+    }
     this.save();
     await this.enterMap(pt.to, arrivalAt(MAPS[pt.to], pt.toPortal));
     this.save();
@@ -799,7 +862,11 @@ export class Game implements MonsterHost {
     }
     // drops
     const r = Math.random();
-    if (r < m.def.dropRate) {
+    if (r < m.def.dropRate && Math.random() < 0.2 && m.def.dropTier.some(t => t > 0)) {
+      // Rare: another class's skill. It's kept for that class (switch at the village crystal to use it).
+      const pool = SKILLS.filter(s => s.cls !== p.cls && m.def.dropTier.includes(s.tier));
+      if (pool.length) this.dropLoot(m.pos, 'scroll', pool[Math.floor(Math.random() * pool.length)].id);
+    } else if (r < m.def.dropRate) {
       const pool = skillsOf(p.cls).filter(s => m.def.dropTier.includes(s.tier));
       const unlearned = pool.filter(s => !p.learned[s.id]);
       const pickFrom = unlearned.length && Math.random() < 0.75 ? unlearned : pool;
@@ -851,8 +918,13 @@ export class Game implements MonsterHost {
       if (d > 5.5) this.dismissed.delete(n.def.id);
       if (d < nd && !this.dismissed.has(n.def.id)) { nd = d; near = n; }
     }
-    if (near !== this.talkingTo) { this.talkingTo = near; this.renderDialog(); }
-    if (this.talkingTo && !this.hud.skillBookOpen) {
+    // The village crystal is the class-switch spot (safe zone only, so you can't swap mid-fight).
+    const dC = Math.hypot(p.pos.x, p.pos.z);
+    if (dC > 8) this.dismissed.delete('crystal');
+    const crystal = !near && this.map.village && dC < 6.6 && !this.dismissed.has('crystal');
+    const key = near ? near.def.id : crystal ? 'crystal' : null;
+    if (key !== this.talkKey) { this.talkKey = key; this.talkingTo = near; this.dlgPage = 0; if (crystal) this.renderCrystal(); else this.renderDialog(); }
+    if (this.talkKey && !this.hud.skillBookOpen) {
       // consume the gesture/key so it doesn't also cast a skill this frame
       if (it.skill[0]) { it.skill[0] = false; this.dialogPick(0); }
       else if (it.skill[1]) { it.skill[1] = false; this.dialogPick(1); }
@@ -920,7 +992,26 @@ export class Game implements MonsterHost {
   }
 
   dialogPick(i: number) { const f = this.dlgActions[i]; if (f) { this.onAction?.('dialog'); f(); } }
-  private dismiss() { if (this.talkingTo) this.dismissed.add(this.talkingTo.def.id); this.talkingTo = null; this.closeDialog(); }
+  private dismiss() { if (this.talkKey) this.dismissed.add(this.talkKey); this.talkingTo = null; this.closeDialog(); }
+
+  /** 比 1 = switch to the shown class, 比 2 = show the next one; walking away closes it. */
+  private renderCrystal() {
+    const p = this.player;
+    const others = (Object.keys(CLASSES) as ClassId[]).filter(c => c !== p.cls);
+    const cls = others[this.crystalPick % others.length];
+    const r = this.recordOf(cls), played = !!this.classRecords[cls];
+    const nSk = Object.keys(r.learned).length;
+    const info = played ? `Lv.${r.level}・技能 ${nSk} 種` : `尚未冒險過（從 Lv.1 開始）${nSk > 2 ? `・已存入技能 ${nSk} 種` : ''}`;
+    this.dlgActions = [
+      () => { if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學再切換職業'); return; } this.dismiss(); this.switchClass(cls); },
+      () => { this.crystalPick++; this.renderCrystal(); },
+    ];
+    this.hud.dialog({
+      name: '櫻花水晶', title: '切換職業',
+      html: `水晶發出溫暖的光……每個職業的等級和技能都會分開保留。<div class="obj">目前：${p.def.name} Lv.${p.level}</div><div class="obj">切換成：<b style="color:${CLASSES[cls].color}">${CLASSES[cls].name}</b>　${info}</div><div class="obj">任務進度、藥水所有職業共用。走開就會離開。</div>`,
+      opts: [`切換成${CLASSES[cls].name}`, '看下一個職業'],
+    });
+  }
   private closeDialog() { this.dlgActions = []; this.hud.dialog(null); }
 
   private accept(d: QuestDef) {
@@ -982,8 +1073,9 @@ export class Game implements MonsterHost {
   private dropLoot(at: THREE.Vector3, kind: 'scroll' | 'potion', skillId?: string) {
     const g = new THREE.Group();
     if (kind === 'scroll') {
-      const s = skillsOf(this.player.cls).find(x => x.id === skillId)!;
-      const tierCol = ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a'][s.tier];
+      const s = skillById(skillId!);
+      // other-class scrolls wear that class's colour so the "rare" drop reads at a glance
+      const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a'][s.tier];
       const body = new THREE.Mesh(this.scrollGeo, toon({ color: '#fff4d8', emissive: tierCol, emissiveIntensity: 0.5, rim: 0.8, rimColor: tierCol }));
       body.rotation.z = Math.PI / 2;
       const ribbon = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 16), toon({ color: tierCol, emissive: tierCol, emissiveIntensity: 1 }));
@@ -1019,7 +1111,18 @@ export class Game implements MonsterHost {
       if (!p.dead && d < 1.3 && l.t > 0.6) {
         if (l.kind === 'potion') { p.potions++; this.hud.toast('🧪 撿到回復藥水'); }
         else {
-          const s = skillsOf(p.cls).find(x => x.id === l.skillId)!;
+          const s = skillById(l.skillId!);
+          if (s.cls !== p.cls) {
+            const rec = this.recordOf(s.cls);
+            rec.learned[s.id] = Math.min(10, (rec.learned[s.id] ?? 0) + 1);
+            this.classRecords[s.cls] = rec;
+            this.hud.banner(`✨ 稀有！${CLASSES[s.cls].name}的技能：${s.icon} ${s.name}`, `已存入「${CLASSES[s.cls].name}」的技能書・到櫻花村水晶切換職業就能使用`);
+            this.vfx.pillar(p.pos, CLASSES[s.cls].color, 12, 1.4);
+            this.save();
+            this.vfx.burst(l.obj.position, '#fff6c0', 30, 4, 0.6, 0.6);
+            this.vfx.remove(l.obj); this.loot.splice(i, 1);
+            continue;
+          }
           const res = p.learn(s.id);
           if (res === 'new') {
             this.hud.banner(`習得新技能：${s.icon} ${s.name}`, p.equipped.includes(s.id) ? `已裝備到欄位 ${p.equipped.indexOf(s.id) + 1}` : '按 K 打開技能書裝備');
@@ -1277,15 +1380,17 @@ export class Game implements MonsterHost {
       const mk = ready ? '<span class="mk ready">？</span>' : offer ? (q.levelOk(offer) ? `<span class="mk ${offer.kind}">！</span>` : '<span class="mk lock">！</span>') : '';
       tags.push({ id: `npc_${id}`, pos: n.pos.clone().setY(n.pos.y + 2.5 * (n.def.scale ?? 1) + (n.def.model === 'cat' ? -1.2 : 0)), html: `${mk}${n.def.name}<small>${n.def.title}</small>`, cls: '' });
     }
+    if (this.map.village && p.pos.length() < 45) tags.push({ id: 'crystal', pos: new THREE.Vector3(0, 6.2, 0), html: '💎 櫻花水晶<small>切換職業</small>', cls: '' });
     for (const pt of this.map.portals) {
       const pos = new THREE.Vector3(pt.x, heightAt(pt.x, pt.z) + 6.4, pt.z);
-      if (pos.distanceTo(p.pos) < 70) tags.push({ id: `portal_${pt.id}`, pos, html: `🌀 ${pt.label}`, cls: 'portal' });
+      if (pos.distanceTo(p.pos) < 70) { const need = MAPS[pt.to].minLevel, locked = this.player.level < need;
+        tags.push({ id: `portal_${pt.id}${locked ? '_l' : ''}`, pos, html: locked ? `🔒 ${pt.label}（Lv.${need}）` : `🌀 ${pt.label}`, cls: 'portal' }); }
     }
     this.hud.worldTags(tags, this.camera);
     const dots: { x: number; z: number; c: string; r?: number }[] = [];
     for (const m of this.monsters) if (m.alive) dots.push({ x: m.pos.x, z: m.pos.z, c: m.def.boss ? '#ff2d6a' : '#ff6b6b', r: m.def.boss ? 6 : 3 });
     for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : '#ff9ec7', r: 3.5 });
-    for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: '#7fd4ff', r: 6 });
+    for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: this.player.level < MAPS[pt.to].minLevel ? '#ff8a8a' : '#7fd4ff', r: 6 });
     for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
     for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
     this.hud.minimap(p.pos, p.yaw, this.camYaw, dots);
