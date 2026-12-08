@@ -12,7 +12,7 @@ export type TunedSign = typeof SIGNS[number];
 
 export interface SignTuning { minScore: number; holdMs: number; }
 export interface Tuning {
-  v: 1;
+  v: 2;
   sign: Record<TunedSign, SignTuning>;
   /** Index..pinky: straight below extAng°, folded above foldAng°. */
   extAng: number; foldAng: number;
@@ -30,13 +30,13 @@ export interface Tuning {
 
 const S = (minScore: number, holdMs: number): SignTuning => ({ minScore, holdMs });
 export const DEFAULT_TUNING: Tuning = {
-  v: 1,
+  v: 2,
   sign: {
     OPEN: S(0.62, 120), FIST: S(0.62, 150), ONE: S(0.62, 230), TWO: S(0.62, 230),
     THREE: S(0.62, 260), SIX: S(0.62, 260), EIGHT: S(0.62, 300), THUMB_UP: S(0.62, 380),
   },
   extAng: 45, foldAng: 70, thumbAway: 0.62, eightAway: 0.75,
-  jawDelta: 0.35, browDelta: 0.38, smileDelta: 0.35, yawDead: 0.16,
+  jawDelta: 0.35, browDelta: 0.24, smileDelta: 0.35, yawDead: 0.16,
   palmDead: 0.08, palmFull: 0.24, hiConf: 0.85,
 };
 
@@ -67,6 +67,9 @@ export function sanitize(raw: unknown): Tuning {
   const r = raw as Partial<Tuning>;
   for (const k of Object.keys(t) as (keyof Tuning)[]) {
     if (k === 'v' || k === 'sign') continue;
+    // v1 saves hold the old 😲 default (0.38) that real-camera testing found too hard to reach; v2 changed what
+    // browUp measures, so an old value no longer means the same thing → take the new default.
+    if (k === 'browDelta' && (r.v ?? 1) < 2) continue;
     (t as any)[k] = clamp(k, (r as any)[k], t[k] as number);
   }
   if (t.foldAng < t.extAng + 10) t.foldAng = t.extAng + 10;       // keep a hysteresis band between the two

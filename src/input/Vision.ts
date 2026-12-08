@@ -126,7 +126,14 @@ export class Vision {
         face = {
           jawOpen: bs.get('jawOpen') ?? 0,
           smile: ((bs.get('mouthSmileLeft') ?? 0) + (bs.get('mouthSmileRight') ?? 0)) / 2,
-          browUp: bs.get('browInnerUp') ?? 0,
+          // 😲 "surprise" = the strongest of three signals. browInnerUp alone is weak on many faces (and on glasses /
+          // fringes); outer brows and wide eyes rise with it, so taking the max makes the mid expression reliable
+          // without lowering the bar for the other two. Eye-wide is damped because it also rises on a bright screen.
+          browUp: Math.max(
+            bs.get('browInnerUp') ?? 0,
+            ((bs.get('browOuterUpLeft') ?? 0) + (bs.get('browOuterUpRight') ?? 0)) / 2,
+            ((bs.get('eyeWideLeft') ?? 0) + (bs.get('eyeWideRight') ?? 0)) / 2 * 0.85,
+          ),
           yaw: -(N.x - mid) / w,
           landmarks: lm,
         };
