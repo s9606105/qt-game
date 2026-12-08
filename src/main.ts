@@ -168,7 +168,7 @@ $('btnTut').onclick = () => { show('pause', false); game.paused = false; startTu
 
 $('helpClose').onclick = () => { show('help', false); game.paused = false; };
 $('btnHelp').onclick = () => { show('help'); game.paused = true; };
-$('btnBook').onclick = () => { const p = game.player; if (game.hud.skillBookOpen) game.hud.closeSkillBook(); else game.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped); };
+$('btnBook').onclick = () => { const p = game.player; if (game.hud.skillBookOpen) game.hud.closeSkillBook(); else game.hud.openSkillBook(p.skillPool, p.learned, p.equipped); };
 $('sbClose').onclick = () => game.hud.closeSkillBook();
 const toggleLog = () => { if (game.hud.questLogOpen) game.hud.questLog(null); else game.openQuestLog(); };
 $('btnLog').onclick = toggleLog; $('btnLog2').onclick = toggleLog;

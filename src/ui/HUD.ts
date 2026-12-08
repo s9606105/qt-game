@@ -299,7 +299,7 @@ export class HUD {
     const render = () => {
       list.innerHTML = all.map(s => {
         const lv = learned[s.id];
-        const tier = (s.tier === 0 ? '初始' : s.tier === 4 ? '掉落 T4（Lv.30+ 地圖）' : `掉落 T${s.tier}`) + ' · ' + ({ light: '輕技能', mid: '中技能', ult: '大招' } as const)[weightOf(s)];
+        const tier = (s.tier === 0 ? '初始' : s.tier === 5 ? '轉職技能' : s.tier === 4 ? '掉落 T4（Lv.30+ 地圖）' : `掉落 T${s.tier}`) + ' · ' + ({ light: '輕技能', mid: '中技能', ult: '大招' } as const)[weightOf(s)];
         return lv ? `<div class="sb ${picked === s.id ? 'picked' : ''}" data-id="${s.id}"><span class="i">${s.icon}</span><b>${s.name}</b> <small>Lv${lv} · ${tier} · MP${s.mp} · CD${s.cd}s</small><p>${s.desc}</p></div>`
           : `<div class="sb locked"><span class="i">❔</span><b>？？？</b> <small>${tier}</small><p>擊敗怪物有機率掉落此技能卷軸。</p></div>`;
       }).join('');

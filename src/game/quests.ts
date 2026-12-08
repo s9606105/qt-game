@@ -241,6 +241,16 @@ export const QUESTS: QuestDef[] = [
     objectives: [{ type: 'collect', text: '收集冰晶核心', item: 'core', icon: '💎', from: ['golem_ice'], chance: 0.5, count: 4, map: 'snowfield' }],
     reward: { xp: 2600, potions: 4 },
   },
+  // ───────── 轉職 ─────────
+  {
+    id: 'adv_trial', kind: 'main', title: '轉職試煉', giver: 'elder', requires: ['main8'], minLevel: 30,
+    offer: ['你的力量已經到達職業的極限了。', '想要更上一層樓，就得「轉職」。每個職業都有兩條路可以選。', '先去珊瑚海灣打倒 15 隻怪物，證明你能在新的土地上戰鬥。'],
+    progress: '珊瑚海灣在星之神殿北邊。打倒 15 隻海灣的怪物再回來。',
+    complete: ['很好，你通過試煉了。', '從今以後，任何職業到了 Lv.30 都可以來找我轉職。', '來，選一條路吧。'],
+    objectives: [{ type: 'kill', text: '擊敗珊瑚海灣的怪物', monsters: ['crab_s', 'slime_sea', 'ghost_jelly', 'crab_big'], count: 15, map: 'coralbay' }],
+    reward: { xp: 8000, potions: 3 },
+  },
+
   // ───────── 第二部支線 ─────────
   {
     id: 'side_pearl', kind: 'side', title: '寄居蟹的珍珠', giver: 'diver', requires: ['main9'],

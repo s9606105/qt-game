@@ -11,7 +11,9 @@ import type { QuestState } from './QuestLog';
 export const SAVE_VERSION = 4;
 
 /** One class's own progress. Kept per class so a future "one fixed class per account" model can just pick one. */
-export interface ClassRecord { level: number; xp: number; learned: Record<string, number>; equipped: (string | null)[]; kills: number }
+export interface ClassRecord { level: number; xp: number; learned: Record<string, number>; equipped: (string | null)[]; kills: number;
+  /** 轉職 branch id (v1.7). Optional, so v4 saves stay valid without a version bump. */
+  advance?: string }
 
 /** Pets belong to the player, not to a class: switching class keeps the same pets. */
 export interface PetsState {

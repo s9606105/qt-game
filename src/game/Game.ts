@@ -11,7 +11,7 @@ import { heightAt, normalAt, WATER_LEVEL } from '../world/terrain';
 import { VFX } from './VFX';
 import { Player } from './Player';
 import { Monster, type MonsterHost } from './Monster';
-import { CLASSES, SKILLS, skillsOf, skillById, monsterById, type ClassId, type SkillDef } from './data';
+import { CLASSES, SKILLS, skillsOf, skillById, monsterById, advancesOf, ADVANCE_LEVEL, type ClassId, type SkillDef, type AdvanceDef } from './data';
 import { MAPS, arrivalAt, routeTo, modelsOf, type MapDef, type MapId, type Portal } from '../world/maps';
 import { NPC } from './NPC';
 import { QuestLog, type Change } from './QuestLog';
@@ -40,6 +40,13 @@ type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: numbe
  *   Monster Hunter Rise recovery-cancel. Before the hit frame it is buffered instead.
  */
 const BUFFER_WINDOW = 0.6;
+
+/** Distance in the ground plane from point c to segment a→b. Time: O(1) */
+function segDistXZ(c: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
+  const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz;
+  const t = L > 1e-9 ? Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.z - a.z) * dz) / L)) : 0;
+  return Math.hypot(c.x - (a.x + dx * t), c.z - (a.z + dz * t));
+}
 
 export class Game implements MonsterHost, PetHost {
   renderer: Renderer;
@@ -201,7 +208,7 @@ export class Game implements MonsterHost, PetHost {
     next.root.position.copy(old.pos); next.yaw = old.yaw; next.root.rotation.y = old.yaw;
     this.world.scene.remove(old.root);
     old.anim.mixer.stopAllAction();
-    old.root.traverse((o: any) => { if (o.isSkinnedMesh) o.skeleton?.dispose(); });
+    old.root.traverse((o: any) => { if (o.isSkinnedMesh) o.skeleton?.dispose(); else if (o.isMesh && o.geometry?.type === 'RingGeometry') { o.geometry.dispose(); o.material.dispose(); } });
     this.world.scene.add(next.root);
     this.player = next;
     this.buffer = null; this.hud.closeSkillBook();
@@ -322,7 +329,7 @@ export class Game implements MonsterHost, PetHost {
     if (this.traveling) { this.updateCamera(dt); return; }
     if (this.controls.pressed('k')) {
       if (this.hud.skillBookOpen) this.hud.closeSkillBook();
-      else this.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped);
+      else this.hud.openSkillBook(p.skillPool, p.learned, p.equipped);
     }
     if (this.controls.pressed('l')) { if (this.hud.questLogOpen) this.hud.questLog(null); else this.openQuestLog(); }
 
@@ -514,7 +521,7 @@ export class Game implements MonsterHost, PetHost {
     if (!this.canStart()) return;
     if (p.mp < s.mp) { if (!basic) this.hud.toast('MP 不足'); return; }
     p.mp -= s.mp;
-    p.cooldowns[key] = now + s.cd;
+    p.cooldowns[key] = now + (basic ? s.cd : p.cdOf(s));
     this.hud.flashSlot(key);
     // Auto-aim: gestures can't aim precisely, so every attack snaps to the nearest enemy in reach.
     const aimRange = Math.max(s.range ?? 6, 8) + 4;
@@ -716,6 +723,7 @@ export class Game implements MonsterHost, PetHost {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= dt;
+      const prev = pr.obj.position.clone();
       pr.obj.position.addScaledVector(pr.vel, dt);
       this.vfx.trail(pr.obj.position, pr.color, pr.enemy ? 0.9 : 0.7, 0.3);
       let done = pr.life <= 0;
@@ -728,7 +736,8 @@ export class Game implements MonsterHost, PetHost {
         for (const m of this.monsters) {
           if (!m.alive || pr.hit.has(m.id)) continue;
           const c = m.pos.clone().setY(m.pos.y + m.height * 0.45);
-          if (Math.hypot(c.x - pr.obj.position.x, c.z - pr.obj.position.z) < m.radius + pr.radius && Math.abs(c.y - pr.obj.position.y) < m.height) {
+          // swept test along this frame's path, so fast arrows can't tunnel through a monster at low frame rates
+          if (segDistXZ(c, prev, pr.obj.position) < m.radius + pr.radius && Math.abs(c.y - pr.obj.position.y) < m.height) {
             pr.hit.add(m.id);
             const s = pr.skill;
             if ((s.radius ?? 0) > 2) {
@@ -773,10 +782,12 @@ export class Game implements MonsterHost, PetHost {
 
   private damageMonster(m: Monster, mul: number, s: SkillDef) {
     const p = this.player;
-    const crit = Math.random() < 0.12;
+    const crit = Math.random() < p.crit;
     // golems' armor shows up in the number the player sees, so "this one is tanky" reads instantly
     const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1) * (1 - m.armorNow(this.now))));
     const killed = m.damage(dmg, this.now);
+    // berserker lifesteal: silent (no float text per hit, or the screen fills with green numbers)
+    if (p.lifesteal && !p.dead) p.hp = Math.min(p.maxHp, p.hp + dmg * p.lifesteal);
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 0.3), this.camera, crit ? `${dmg}!` : `${dmg}`, crit ? 'crit' : '');
     this.vfx.burst(m.pos.clone().setY(m.pos.y + m.height * 0.5), crit ? '#ffe066' : '#ffffff', crit ? 16 : 8, 4, 0.45, 0.35);
     if (crit) this.shake(0.12);
@@ -1023,7 +1034,48 @@ export class Game implements MonsterHost, PetHost {
       show(active.progress + lines, [bye], active);
       return;
     }
+    if (n.def.id === 'elder' && q.isDone('adv_trial')) {
+      if (this.player.level >= ADVANCE_LEVEL) {
+        // open on the hero's own branch so a stray 比 1 near the elder can't change it by accident
+        this.advPick = Math.max(0, advancesOf(this.player.cls).findIndex(a => a.id === this.player.advance));
+        this.renderAdvance(); return;
+      }
+      show(`${this.player.def.name}還要再修行一下呢。<div class="obj">到 Lv.${ADVANCE_LEVEL} 再來找我，就能轉職。（目前 Lv.${this.player.level}）</div>`, [bye]);
+      return;
+    }
     show(n.def.idle, [bye]);
+  }
+
+  private advPick = 0;
+  /** Elder's class-advancement dialog: 比 1 takes / changes to the shown branch, 比 2 shows the other branch. */
+  private renderAdvance() {
+    const p = this.player, list = advancesOf(p.cls), b = list[this.advPick % list.length];
+    const sk = skillsOf(p.cls).filter(s => s.branch === b.id).map(s => `<div class="obj">${s.icon} <b>${s.name}</b>${s.ult ? '（大招）' : ''}・${s.desc}</div>`).join('');
+    const mine = p.advance === b.id;
+    this.dlgActions = [
+      mine ? () => this.dismiss() : () => this.doAdvance(b),
+      () => { this.advPick++; this.renderAdvance(); },
+    ];
+    const head = p.advance
+      ? `你現在是<b style="color:${p.classColor}">${p.className}</b>。${mine ? '' : '想換一條路也可以，技能會跟著換。'}`
+      : `${p.def.name} Lv.${p.level}，你已經有資格轉職了。選一條路吧——之後也能回來找我換。`;
+    this.hud.dialog({
+      name: '莉莉婆婆', title: '轉職',
+      html: `${head}<div class="obj"><b style="color:${b.color}">${b.icon} ${b.name}</b>：${b.desc}</div>${sk}`,
+      opts: [mine ? '再見' : `${p.advance ? '改為' : '轉職為'}${b.name}`, '看另一條路線'],
+    });
+  }
+
+  private doAdvance(b: AdvanceDef) {
+    const p = this.player, first = !p.advance;
+    p.advanceTo(b.id);
+    this.refreshSkillBar();
+    this.vfx.pillar(p.pos, b.color, 16, 2, 1.6);
+    this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), b.color, 120, 7, 0.9, 1.4, -2, 6);
+    p.anim.once('Cheer', 1);
+    this.hud.banner(`${b.icon} ${first ? '轉職成功' : '改變路線'}：${b.name}`, `${b.desc}・新技能已裝備（按 K 查看）`);
+    this.save();
+    this.renderAdvance();
   }
 
   private rewardText(d: QuestDef) {
@@ -1044,14 +1096,14 @@ export class Game implements MonsterHost, PetHost {
     const cls = others[this.crystalPick % others.length];
     const r = this.recordOf(cls), played = !!this.classRecords[cls];
     const nSk = Object.keys(r.learned).length;
-    const info = played ? `Lv.${r.level}・技能 ${nSk} 種` : `尚未冒險過（從 Lv.1 開始）${nSk > 2 ? `・已存入技能 ${nSk} 種` : ''}`;
+    const info = played ? `Lv.${r.level}${r.advance ? `・${advancesOf(cls).find(a => a.id === r.advance)?.name}` : ''}・技能 ${nSk} 種` : `尚未冒險過（從 Lv.1 開始）${nSk > 2 ? `・已存入技能 ${nSk} 種` : ''}`;
     this.dlgActions = [
       () => { if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學再切換職業'); return; } this.dismiss(); this.switchClass(cls); },
       () => { this.crystalPick++; this.renderCrystal(); },
     ];
     this.hud.dialog({
       name: '櫻花水晶', title: '切換職業',
-      html: `水晶發出溫暖的光……每個職業的等級和技能都會分開保留。<div class="obj">目前：${p.def.name} Lv.${p.level}</div><div class="obj">切換成：<b style="color:${CLASSES[cls].color}">${CLASSES[cls].name}</b>　${info}</div><div class="obj">任務進度、藥水所有職業共用。走開就會離開。</div>`,
+      html: `水晶發出溫暖的光……每個職業的等級和技能都會分開保留。<div class="obj">目前：${p.className} Lv.${p.level}</div><div class="obj">切換成：<b style="color:${CLASSES[cls].color}">${CLASSES[cls].name}</b>　${info}</div><div class="obj">任務進度、藥水所有職業共用。走開就會離開。</div>`,
       opts: [`切換成${CLASSES[cls].name}`, '看下一個職業'],
     });
   }
@@ -1498,10 +1550,10 @@ export class Game implements MonsterHost, PetHost {
 
   private updateHud() {
     const p = this.player, now = this.now;
-    this.hud.setVitals({ cls: p.def.name, color: p.def.color, level: p.level, hp: p.hp, maxHp: p.maxHp, mp: p.mp, maxMp: p.maxMp, xp: p.xp, xpNext: p.xpNext, potions: p.potions, buffs: p.buffs.map(b => (b.until - now > 600 ? b.icon : `${b.icon}${Math.ceil(b.until - now)}s`)) });
+    this.hud.setVitals({ cls: p.className, color: p.classColor, level: p.level, hp: p.hp, maxHp: p.maxHp, mp: p.mp, maxMp: p.maxMp, xp: p.xp, xpNext: p.xpNext, potions: p.potions, buffs: p.buffs.map(b => (b.until - now > 600 ? b.icon : `${b.icon}${Math.ceil(b.until - now)}s`)) });
     const cds: Record<string, number> = { basic: Math.max(0, (p.cooldowns.basic ?? 0) - now) / p.def.basic.cd, dodge: Math.max(0, p.dodgeReady - now) / 0.9 };
     const mpOk: Record<string, boolean> = {};
-    for (const s of p.equippedSkills()) if (s) { cds[s.id] = Math.max(0, (p.cooldowns[s.id] ?? 0) - now) / s.cd; mpOk[s.id] = p.mp >= s.mp; }
+    for (const s of p.equippedSkills()) if (s) { cds[s.id] = Math.max(0, (p.cooldowns[s.id] ?? 0) - now) / p.cdOf(s); mpOk[s.id] = p.mp >= s.mp; }
     this.hud.setCooldowns(cds, mpOk);
     // charge ring
     const ch = this.vision ? this.controls.charge : null;

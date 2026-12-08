@@ -4,7 +4,7 @@
  * Use case: Owned by Game; Game.snapshot() serialises it through Save.ts.
  */
 import * as THREE from 'three';
-import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, skillById, weightOf, SLOT_BINDINGS } from './data';
+import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, type AdvanceDef, skillById, weightOf, SLOT_BINDINGS, advanceById } from './data';
 import { instantiate, Animator } from '../core/assets';
 
 export const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '1H_Sword', '2H_Sword',
@@ -32,6 +32,8 @@ export class Player {
   dodgeUntil = 0; invulnUntil = 0; dodgeReady = 0; actionUntil = 0; cancelAt = 0;
   dead = false;
   kills = 0;
+  /** Class advancement (轉職) branch id, or null before Lv.30 / the trial. */
+  advance: string | null = null;
 
   constructor(public cls: ClassId) {
     this.def = CLASSES[cls];
@@ -39,6 +41,21 @@ export class Player {
     const starters = skillsOf(cls).filter(s => s.starter).map(s => s.id);
     this.equipped = [starters[0] ?? null, starters[1] ?? null, null, null, null];
     this.hp = this.maxHp; this.mp = this.maxMp;
+    this.refreshAura();
+  }
+
+  /** Advanced classes wear a soft glowing ring at their feet in the branch colour. */
+  private aura: THREE.Mesh | null = null;
+  refreshAura() {
+    const a = this.adv;
+    if (!a) { if (this.aura) this.aura.visible = false; return; }
+    if (!this.aura) {
+      this.aura = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      this.aura.rotation.x = -Math.PI / 2; this.aura.position.y = 0.06;
+      this.root.add(this.aura);
+    }
+    (this.aura.material as THREE.MeshBasicMaterial).color.set(a.color).multiplyScalar(1.6);
+    this.aura.visible = true;
   }
 
   async build() {
@@ -55,13 +72,24 @@ export class Player {
   }
 
   get pos() { return this.root.position; }
-  get maxHp() { return Math.round(this.def.base.hp + this.def.grow.hp * (this.level - 1)); }
-  get maxMp() { return Math.round(this.def.base.mp + this.def.grow.mp * (this.level - 1)); }
+  get adv(): AdvanceDef | undefined { return advanceById(this.advance); }
+  /** Class name shown in the HUD: the advanced class once 轉職 is done. */
+  get className() { return this.adv?.name ?? this.def.name; }
+  get classColor() { return this.adv?.color ?? this.def.color; }
+  private m(k: 'hp' | 'mp' | 'atk' | 'def' | 'speed') { return 1 + (this.adv?.mult[k] ?? 0); }
+  get crit() { return 0.12 + (this.adv?.crit ?? 0); }
+  get lifesteal() { return this.adv?.lifesteal ?? 0; }
+  /** Effective cooldown of a skill after the branch's cooldown reduction. */
+  cdOf(s: SkillDef) { return s.cd * (1 - (this.adv?.cdr ?? 0)); }
+  /** Skills this hero can ever have: own class, minus other branches' advancement skills. */
+  get skillPool() { return skillsOf(this.cls).filter(s => !s.branch || s.branch === this.advance); }
+  get maxHp() { return Math.round((this.def.base.hp + this.def.grow.hp * (this.level - 1)) * this.m('hp')); }
+  get maxMp() { return Math.round((this.def.base.mp + this.def.grow.mp * (this.level - 1)) * this.m('mp')); }
   get xpNext() { return xpToNext(this.level); }
   buffSum(k: 'atk' | 'def' | 'speed', now: number) { return this.buffs.filter(b => b.until > now).reduce((a, b) => a + (b[k] ?? 0), 0); }
-  atk(now: number) { return (this.def.base.atk + this.def.grow.atk * (this.level - 1)) * (1 + this.buffSum('atk', now)); }
-  defense() { return this.def.base.def + this.def.grow.def * (this.level - 1); }
-  speed(now: number) { return this.def.base.speed * (1 + this.buffSum('speed', now)); }
+  atk(now: number) { return (this.def.base.atk + this.def.grow.atk * (this.level - 1)) * this.m('atk') * (1 + this.buffSum('atk', now)); }
+  defense() { return (this.def.base.def + this.def.grow.def * (this.level - 1)) * this.m('def'); }
+  speed(now: number) { return this.def.base.speed * this.m('speed') * (1 + this.buffSum('speed', now)); }
   equippedSkills(): (SkillDef | null)[] { return this.equipped.map(id => (id ? skillById(id) : null)); }
 
   /** @return number of levels gained. Time: O(levels gained) */
@@ -107,9 +135,31 @@ export class Player {
   }
 
   /** This class's own progress (potions are shared, see Game.snapshot). */
-  toRecord(): ClassRecord { return { level: this.level, xp: this.xp, learned: { ...this.learned }, equipped: [...this.equipped], kills: this.kills }; }
+  toRecord(): ClassRecord { return { level: this.level, xp: this.xp, learned: { ...this.learned }, equipped: [...this.equipped], kills: this.kills, ...(this.advance ? { advance: this.advance } : {}) }; }
+
+  /**
+   * Take (or change) an advancement branch: drop the other branch's skills, learn this branch's two skills and
+   * seat them — the ultimate on the two-hand slot, the other on a free single-hand slot (else the 比 6 slot).
+   * Time: O(skills)
+   */
+  advanceTo(branch: string) {
+    this.advance = branch;
+    for (const s of skillsOf(this.cls)) if (s.branch && s.branch !== branch) {
+      delete this.learned[s.id];
+      this.equipped = this.equipped.map(e => (e === s.id ? null : e));
+    }
+    for (const s of skillsOf(this.cls).filter(x => x.branch === branch)) {
+      if (!this.learned[s.id]) this.learned[s.id] = 1;
+      if (this.equipped.includes(s.id)) continue;
+      if (weightOf(s) === 'ult') this.equipped[4] = s.id;
+      else { const free = [2, 3, 0, 1].find(i => !this.equipped[i]); this.equipped[free ?? 3] = s.id; }
+    }
+    this.hp = this.maxHp; this.mp = this.maxMp;
+    this.refreshAura();
+  }
 
   applyRecord(d: ClassRecord) {
+    this.advance = d.advance ?? null;
     this.level = d.level; this.xp = d.xp; this.learned = { ...this.learned, ...d.learned };
     // v1 saves had 4 slots with no weight rules → re-seat everything that was equipped.
     this.equipped = [null, null, null, null, null];
@@ -120,5 +170,6 @@ export class Player {
     for (const id of Object.keys(this.learned)) if (!this.equipped.includes(id)) this.autoEquip(id);
     this.kills = d.kills ?? 0;
     this.hp = this.maxHp; this.mp = this.maxMp;
+    this.refreshAura();
   }
 }
