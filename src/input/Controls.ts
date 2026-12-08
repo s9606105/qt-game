@@ -7,6 +7,8 @@
  * Use case: Game reads `intent` once per frame; it never sees raw camera data.
  */
 import type { VisionFrame } from './Vision';
+import type { FingerState } from './fingers';
+import { TUNING, holdMs, minScore } from './tuning';
 
 export interface Intent {
   move: { x: number; y: number };      // camera-relative: x = right, y = forward, magnitude ≤ 1
@@ -22,16 +24,16 @@ export interface Intent {
 export const SIGN_SLOT: Record<string, number> = { ONE: 0, TWO: 1, THREE: 2, SIX: 3, BOTH_UP: 4 };
 const EDGE_SIGNS = ['ONE', 'TWO', 'THREE', 'SIX', 'THUMB_UP', 'EIGHT'];
 
-/** Normal hold before a sign counts; harder/rarer signs and costly actions wait longer. */
-const HOLD_MS: Record<string, number> = { OPEN: 120, FIST: 150, ONE: 230, TWO: 230, THREE: 260, SIX: 260, EIGHT: 300, THUMB_UP: 380 };
-/** Fast path when the classifier margin is high for ≥2 consecutive frames. */
-const FAST_HOLD_MS: Record<string, number> = { OPEN: 90, FIST: 100, ONE: 100, TWO: 100, THREE: 120, SIX: 120, EIGHT: 180, THUMB_UP: 220 };
-const BOTH_UP_MS = 500, BOTH_UP_Y = 0.42;
-const HI_CONF = 0.85, MIN_SCORE = 0.62, REARM_MS = 220;
+/** Hold times / score gates are player-tunable (tuning.ts); harder/rarer signs and costly actions default to longer holds.
+ *  Fast path: when the classifier margin is high (≥ TUNING.hiConf) for ≥2 consecutive frames. */
+const BOTH_UP_MS = 500, BOTH_UP_Y = 0.42, REARM_MS = 220;
 
 interface HandTrack { label: string; since: number; lastFired: string; releasedAt: number; hiConf: number; }
-const holdFor = (tr: HandTrack) => (tr.hiConf >= 2 ? FAST_HOLD_MS[tr.label] : HOLD_MS[tr.label]) ?? 300;
+const holdFor = (tr: HandTrack) => holdMs(tr.label, tr.hiConf >= 2);
 const newTrack = (): HandTrack => ({ label: 'NONE', since: 0, lastFired: '', releasedAt: 0, hiConf: 0 });
+
+/** Per-hand debug snapshot (gesture panel). raw = classifier output before the score gate. */
+export interface HandStatus { label: string; raw: string; score: number; gate: number; states: FingerState[]; canned: string; hold: number; stable: boolean; x: number; y: number; }
 
 export interface Calibration { jaw: number; brow: number; smile: number; yaw: number; palmX: number; palmY: number; }
 
@@ -52,7 +54,7 @@ export class Controls {
   charge: { key: string; p: number } | null = null;
   /** HUD hint when exactly one hand is raised for the two-hand ultimate. */
   oneHandUp = false;
-  status = { hands: [] as { label: string; stable: boolean; x: number; y: number }[], jaw: 0, brow: 0, smile: 0, yaw: 0, face: false, fired: '' };
+  status = { hands: [] as HandStatus[], jaw: 0, brow: 0, smile: 0, yaw: 0, face: false, fired: '' };
   private frame: VisionFrame | null = null;
   private visEdges = new Set<string>();
   private calSamples: { jaw: number; brow: number; smile: number; yaw: number }[] | null = null;
@@ -92,6 +94,14 @@ export class Controls {
     return true;
   }
 
+  /** Expression trigger levels: calibrated neutral + tunable delta, never below a floor (so a bad calibration can't make them hair-trigger). */
+  jawOnT() { return Math.max(0.42, this.cal.jaw + TUNING.jawDelta); }
+  browOnT() { return Math.max(0.45, this.cal.brow + TUNING.browDelta); }
+  smileOnT() { return Math.max(0.5, this.cal.smile + TUNING.smileDelta); }
+  /** Recent fired events (newest first) for the debug panel. */
+  firedLog: { e: string; t: number }[] = [];
+  private fire(e: string, t: number) { this.status.fired = e; this.firedLog.unshift({ e, t }); if (this.firedLog.length > 8) this.firedLog.length = 8; }
+
   private stable(tr: HandTrack, now: number) { return tr.label !== 'NONE' && now - tr.since >= holdFor(tr); }
 
   /** Called on every processed camera frame. Time: O(hands) */
@@ -102,29 +112,29 @@ export class Controls {
     let charge: { key: string; p: number } | null = null;
 
     // ── two-hand ultimate: both hands open AND raised into the top of the frame ──
-    const up = f.hands.filter(h => h.gesture === 'OPEN' && h.score >= MIN_SCORE && h.y < BOTH_UP_Y);
+    const up = f.hands.filter(h => h.gesture === 'OPEN' && h.score >= minScore('OPEN') && h.y < BOTH_UP_Y);
     const both = f.hands.length >= 2 && up.length >= 2;
     this.oneHandUp = up.length === 1 && f.hands.length === 1;
     if (both) {
       if (!this.bothSince) this.bothSince = now;
       const p = Math.min(1, (now - this.bothSince) / BOTH_UP_MS);
       if (!this.bothFired) charge = { key: 'BOTH_UP', p };
-      if (p >= 1 && !this.bothFired) { this.bothFired = true; this.visEdges.add('BOTH_UP'); this.status.fired = 'BOTH_UP'; }
+      if (p >= 1 && !this.bothFired) { this.bothFired = true; this.visEdges.add('BOTH_UP'); this.fire('BOTH_UP', now); }
     } else { this.bothSince = 0; this.bothFired = false; }
 
     for (let i = 0; i < 2; i++) {
       const h = f.hands[i];
       const tr = this.tracks[i];
-      const label = h && h.score >= MIN_SCORE ? h.gesture : 'NONE';
+      const label = h && h.score >= minScore(h.gesture) ? h.gesture : 'NONE';
       if (label !== tr.label) {
         // Any change of finger state restarts the clock → passing through 1→2→3 while opening a fist never fires.
         if (tr.label === tr.lastFired) tr.releasedAt = now;
         tr.label = label; tr.since = now; tr.hiConf = 0;
       }
-      tr.hiConf = h && h.score >= HI_CONF && label !== 'NONE' ? tr.hiConf + 1 : 0;
+      tr.hiConf = h && h.score >= TUNING.hiConf && label !== 'NONE' ? tr.hiConf + 1 : 0;
       if (tr.lastFired && tr.label !== tr.lastFired && now - tr.releasedAt > REARM_MS) tr.lastFired = '';
       const st = this.stable(tr, now);
-      if (h) this.status.hands.push({ label, stable: st, x: h.x, y: h.y });
+      if (h) this.status.hands.push({ label, raw: h.gesture, score: h.score, gate: minScore(h.gesture), states: h.states, canned: h.canned, hold: label === 'NONE' ? 0 : Math.min(1, (now - tr.since) / holdFor(tr)), stable: st, x: h.x, y: h.y });
       if (both) continue;   // while performing the ultimate, single-hand signs are ignored
       const isEdge = EDGE_SIGNS.includes(label);
       if (isEdge && label !== 'EIGHT' && tr.lastFired !== label) {
@@ -134,7 +144,7 @@ export class Controls {
       if (st && isEdge && tr.lastFired !== label) {
         tr.lastFired = label;
         this.visEdges.add(label);
-        this.status.fired = label;
+        this.fire(label, now);
       }
     }
 
@@ -143,15 +153,15 @@ export class Controls {
     if (face) {
       if (this.calSamples) this.calSamples.push({ jaw: face.jawOpen, brow: face.browUp, smile: face.smile, yaw: face.yaw });
       this.status.jaw = face.jawOpen; this.status.brow = face.browUp; this.status.smile = face.smile; this.status.yaw = face.yaw - this.cal.yaw;
-      const jawOnT = Math.max(0.42, this.cal.jaw + 0.35), jawOffT = jawOnT - 0.22;
-      if (!this.jawOn && face.jawOpen > jawOnT) { if (!this.jawSince) this.jawSince = now; if (now - this.jawSince > 200) { this.jawOn = true; this.visEdges.add('MouthOpen'); this.status.fired = 'MouthOpen'; } }
+      const jawOnT = this.jawOnT(), jawOffT = jawOnT - 0.22;
+      if (!this.jawOn && face.jawOpen > jawOnT) { if (!this.jawSince) this.jawSince = now; if (now - this.jawSince > 200) { this.jawOn = true; this.visEdges.add('MouthOpen'); this.fire('MouthOpen', now); } }
       else if (face.jawOpen <= jawOnT) this.jawSince = 0;
       if (this.jawOn && face.jawOpen < jawOffT) this.jawOn = false;
-      const browOnT = Math.max(0.45, this.cal.brow + 0.38), browOffT = browOnT - 0.2;
-      if (!this.browOn && face.browUp > browOnT) { if (!this.browSince) this.browSince = now; if (now - this.browSince > 150) { this.browOn = true; this.visEdges.add('BrowUp'); this.status.fired = 'BrowUp'; } }
+      const browOnT = this.browOnT(), browOffT = browOnT - 0.2;
+      if (!this.browOn && face.browUp > browOnT) { if (!this.browSince) this.browSince = now; if (now - this.browSince > 150) { this.browOn = true; this.visEdges.add('BrowUp'); this.fire('BrowUp', now); } }
       else if (face.browUp <= browOnT) this.browSince = 0;
       if (this.browOn && face.browUp < browOffT) this.browOn = false;
-      const smOn = Math.max(0.5, this.cal.smile + 0.35);
+      const smOn = this.smileOnT();
       this.smileOn = this.smileOn ? face.smile > smOn - 0.15 : face.smile > smOn;
     }
     this.charge = charge;
@@ -184,7 +194,7 @@ export class Controls {
       }
       if (palm) {
         const dx = palm.x - this.cal.palmX, dy = this.cal.palmY - palm.y;
-        const mag = Math.hypot(dx, dy), DEAD = 0.08, FULL = 0.24;
+        const mag = Math.hypot(dx, dy), DEAD = TUNING.palmDead, FULL = TUNING.palmFull;
         if (mag > DEAD) { const s = Math.min(1, (mag - DEAD) / (FULL - DEAD)); it.move.x = (dx / mag) * s; it.move.y = (dy / mag) * s; }
       }
       for (const e of this.visEdges) {
@@ -195,7 +205,8 @@ export class Controls {
         if (e === 'EIGHT' || e === 'MouthOpen') it.target = true;
       }
       const yaw = this.status.yaw;
-      if (this.status.face && Math.abs(yaw) > 0.16) it.camYaw += Math.sign(yaw) * Math.min(1, (Math.abs(yaw) - 0.16) / 0.14) * 1.6;
+      const YD = TUNING.yawDead;
+      if (this.status.face && Math.abs(yaw) > YD) it.camYaw += Math.sign(yaw) * Math.min(1, (Math.abs(yaw) - YD) / 0.14) * 1.6;
       it.smiling = this.smileOn;
     }
     this.visEdges.clear();

@@ -10,9 +10,10 @@ import { Player } from '../game/Player';
 import { SLOT_BINDINGS, weightOf } from '../game/data';
 import type { Controls } from '../input/Controls';
 import type { Vision } from '../input/Vision';
+import { TUNING } from '../input/tuning';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
-const GESTURE_ZH: Record<string, string> = {
+export const GESTURE_ZH: Record<string, string> = {
   OPEN: '✋ 移動', FIST: '✊ 攻擊', ONE: '☝️1 技能', TWO: '✌️2 技能', THREE: '🖖3 技能', SIX: '🤙6 技能',
   EIGHT: '🔫8 換目標', THUMB_UP: '👍 藥水', NONE: '…', MouthOpen: '😮 換目標', BrowUp: '😲 閃避', BOTH_UP: '🙌 大招！',
 };
@@ -270,7 +271,7 @@ export class HUD {
     // joystick anchor + dead-zone
     const ax = controls.cal.palmX * W, ay = controls.cal.palmY * H;
     g.strokeStyle = 'rgba(255,255,255,.7)'; g.setLineDash([4, 4]); g.lineWidth = 1.5;
-    g.beginPath(); g.arc(ax, ay, 0.08 * W, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.arc(ax, ay, TUNING.palmDead * W, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
     const f = vision.latest;
     for (const h of f.hands) {
       g.fillStyle = '#ff8fc8';
@@ -285,7 +286,7 @@ export class HUD {
     $('#gestLabel').textContent = st.hands.length ? st.hands.map(h => `${GESTURE_ZH[h.label] ?? h.label}${h.stable ? '' : '…'}`).join('  ') : '看不到手';
     const bar = (id: string, v: number) => (($(id) as HTMLElement).style.width = `${Math.min(100, v * 100)}%`);
     bar('#mJaw', st.jaw); bar('#mBrow', st.brow); bar('#mSmile', st.smile);
-    $('#faceState').textContent = st.face ? `臉部 ✓  轉頭 ${st.yaw > 0.16 ? '→' : st.yaw < -0.16 ? '←' : '·'}` : '找不到臉';
+    $('#faceState').textContent = st.face ? `臉部 ✓  轉頭 ${st.yaw > TUNING.yawDead ? '→' : st.yaw < -TUNING.yawDead ? '←' : '·'}` : '找不到臉';
     $('#visFps').textContent = `${vision.fps} fps · ${vision.delegate}`;
     if (st.fired) { this.toast(`<b>${GESTURE_ZH[st.fired] ?? st.fired}</b>`, 'gesture'); st.fired = ''; }
   }

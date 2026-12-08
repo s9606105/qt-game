@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { toon } from '../render/toon';
-import { QUALITY } from '../core/quality';
+import { QUALITY, type QualityPreset } from '../core/quality';
 import { seeded, simplex2 } from '../core/noise';
 import { buildTerrainMesh, bakeTerrainTexture, heightAt, normalAt, pathDistance, setTerrain, WATER_LEVEL } from './terrain';
 import type { MapDef, Portal } from './maps';
@@ -164,7 +164,7 @@ export class World {
     const offs = new Float32Array(COUNT * 4);
     for (let i = 0; i < COUNT; i++) offs.set([(rand() - 0.5) * 2 * R, (rand() - 0.5) * 2 * R, rand() * Math.PI * 2, 0.3 + rand() * 0.28], i * 4);
     geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(offs, 4));
-    geo.instanceCount = COUNT;
+    geo.instanceCount = Math.floor(COUNT * this.grassFrac);
     const mat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, fog: true,
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
@@ -217,6 +217,24 @@ export class World {
     mesh.frustumCulled = false;
     mesh.name = 'grass';
     this.add(mesh);
+    this.grassGeo = geo;
+  }
+
+  private grassGeo: THREE.InstancedBufferGeometry | null = null;
+  private grassFrac = 1;
+  /**
+   * Live quality change: grass density + sun shadows. Blades are uniformly random, so drawing a prefix of the
+   * instance buffer thins the field evenly without rebuilding anything.
+   * Concurrency: called between frames only (from Game.tick), never mid-render.
+   */
+  applyQuality(p: QualityPreset) {
+    this.grassFrac = p.grass;
+    if (this.grassGeo) this.grassGeo.instanceCount = Math.floor(QUALITY.grass * p.grass);
+    if (this.sun.castShadow !== p.shadows) this.sun.castShadow = p.shadows;   // light-state change → three recompiles affected programs once
+    if (p.shadows && this.sun.shadow.mapSize.x !== p.shadowMap) {
+      this.sun.shadow.mapSize.set(p.shadowMap, p.shadowMap);
+      this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;          // reallocated at the new size next render
+    }
   }
 
   private canPlace(x: number, z: number, minSlope = 0.82) {

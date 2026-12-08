@@ -24,6 +24,7 @@ import { HUD } from '../ui/HUD';
 import { Controls, SIGN_SLOT } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
+import { AutoQuality, PRESETS } from '../core/quality';
 import type { Tutorial } from './Tutorial';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
@@ -101,10 +102,16 @@ export class Game implements MonsterHost, PetHost {
   stats = { frames: 0, fps: 0, lastFpsT: 0 };
   /** dt clamp; automated tests on software GL raise it so game-time keeps up with wall-time. */
   maxDt = 0.05;
+  /** FPS-driven graphics preset (default 極致; steps down only on sustained stutter). */
+  quality = new AutoQuality();
+  /** Set while an imported save is being installed, so the 5 s autosave can't overwrite it before the reload. */
+  saveLocked = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
     this.world = new World();
+    this.applyQuality(this.quality.level);
+    this.quality.onChange = (lv, why) => { this.applyQuality(lv); if (this.mode === 'play') this.hud.toast(`🎨 ${why} → 畫質「${PRESETS[lv].name}」`); };
     this.world.load(MAPS.village);
     this.camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1200);
     window.addEventListener('resize', () => { this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); });
@@ -181,7 +188,9 @@ export class Game implements MonsterHost, PetHost {
       bossKills: [...this.bossKills],
     };
   }
-  save() { if (this.player && this.mode === 'play' && !this.traveling && !this.switching) localStore.save(this.snapshot()); }
+  applyQuality(lv: number) { const p = PRESETS[lv]; this.renderer.applyQuality(p); this.world.applyQuality(p); }
+
+  save() { if (!this.saveLocked && this.player && this.mode === 'play' && !this.traveling && !this.switching) localStore.save(this.snapshot()); }
 
   /** A class that has never been played starts at Lv.1 with its two starter skills. */
   private recordOf(cls: ClassId): ClassRecord {
@@ -295,7 +304,10 @@ export class Game implements MonsterHost, PetHost {
   // ───────────────────────── main loop ─────────────────────────
   tick() {
     this.clock.update();
-    const rawDt = Math.min(this.clock.getDelta(), this.maxDt);
+    const realDt = this.clock.getDelta();
+    const rawDt = Math.min(realDt, this.maxDt);
+    // Only judge FPS during real gameplay: menus, pauses, fades and map loads are not representative.
+    if (this.mode === 'play' && !this.paused && !this.traveling && !document.hidden) this.quality.sample(realDt * 1000, performance.now());
     const dt = this.paused ? 0 : rawDt;
     this.now += dt;
     this.stats.frames++;

@@ -75,6 +75,8 @@ await walkTo(0, 9); await walkTo(-12, 7.5); for (let i = 0; i < 3; i++) { await 
 console.log('after kid', await state());
 
 // ── memory: bounce between maps a few times ──
+// The forest is level-gated (Lv.4, since v1.5); make sure the hero may enter regardless of how much XP this run earned.
+await g(() => { const p = window.__game.player; if (p.level < 4) { p.level = 4; p.xp = 0; } });
 for (let r = 0; r < 3; r++) {
   await walkTo(0, -57);
   await page.waitForFunction(() => window.__game.map.id === 'forest' && !window.__game.traveling, null, { timeout: 60000 });
