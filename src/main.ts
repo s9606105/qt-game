@@ -14,6 +14,8 @@ import { loadModel } from './core/assets';
 import { Tutorial } from './game/Tutorial';
 import { SettingsPanel } from './ui/Settings';
 import { Backpack } from './ui/Backpack';
+import { WorldMap } from './ui/WorldMap';
+import { Dungeons } from './ui/Dungeons';
 
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, on = true) => $(id).classList.toggle('hidden', !on);
@@ -24,6 +26,8 @@ let picked: ClassId = 'knight';
 let continuing = false;
 let settings: SettingsPanel;
 let backpack: Backpack;
+let worldMap: WorldMap;
+let dungeons: Dungeons;
 
 async function boot() {
   try {
@@ -36,6 +40,11 @@ async function boot() {
   (window as any).__test = { rollItem, routeTo };   // pure helpers for play-tests (drop tables, portal graph)
   settings = new SettingsPanel(game);
   backpack = new Backpack(game);
+  worldMap = new WorldMap(game);
+  dungeons = new Dungeons(game);
+  // 比 1 / 比 2 while one of these pausing panels is open
+  game.pausedIntent = it => { worldMap.intent(it) || dungeons.intent(it); };
+  (window as any).__wm = worldMap; (window as any).__dg = dungeons;
   (window as any).__bag = backpack;
   (window as any).__settings = settings;
   const loop = () => { game.tick(); requestAnimationFrame(loop); };
@@ -182,7 +191,15 @@ $('btnHelp').onclick = () => { show('help'); game.paused = true; };
 $('btnBook').onclick = () => { const p = game.player; if (game.hud.skillBookOpen) game.hud.closeSkillBook(); else game.hud.openSkillBook(p.skillPool, p.learned, p.equipped); };
 $('sbClose').onclick = () => game.hud.closeSkillBook();
 const toggleLog = () => { if (game.hud.questLogOpen) game.hud.questLog(null); else game.openQuestLog(); };
-$('btnLog').onclick = toggleLog; $('btnLog2').onclick = toggleLog;
+$('btnLog').onclick = toggleLog;
+/** Only one pausing panel at a time: opening one closes the others. */
+const openOnly = (which: 'map' | 'dungeon') => {
+  if (which === 'map') { dungeons.close(); backpack.close(); worldMap.toggle(); }
+  else { worldMap.close(); backpack.close(); dungeons.toggle(); }
+};
+$('btnMap').onclick = () => openOnly('map');
+$('mapWrap').onclick = () => openOnly('map');
+$('btnDungeon').onclick = () => openOnly('dungeon');
 $('qlClose').onclick = () => game.hud.questLog(null);
 const pause = (on: boolean) => { if (game.mode !== 'play') return; game.paused = on; show('pause', on); };
 $('btnPause').onclick = () => pause(true);
@@ -203,6 +220,13 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && settings?.isOpen) { settings.close(); return; }
   if (settings?.isOpen) return;   // panel owns the keyboard (sliders use arrow keys)
   if (e.key === 'Escape' && backpack?.isOpen) { backpack.close(); return; }
+  if (e.key === 'Escape' && worldMap?.isOpen) { worldMap.close(); return; }
+  if (e.key === 'Escape' && dungeons?.isOpen) { dungeons.close(); return; }
+  const k = e.key.toLowerCase(), free = game?.mode === 'play' && $('help').classList.contains('hidden') && $('pause').classList.contains('hidden') && !backpack?.isOpen;
+  if (k === 'm' && free && !dungeons.isOpen) { openOnly('map'); return; }
+  if (k === 'u' && free && !worldMap.isOpen) { openOnly('dungeon'); return; }
+  // 1 / 2 reach the panels through Controls → game.pausedIntent, same path as the 比 1 / 比 2 gestures
+  if (worldMap?.isOpen || dungeons?.isOpen) return;
   if (e.key.toLowerCase() === 'b' && game?.mode === 'play' && $('help').classList.contains('hidden') && $('pause').classList.contains('hidden')) { backpack.toggle(); return; }
   if (backpack?.isOpen) return;
   if (e.key.toLowerCase() === 'h' && game?.mode === 'play') {

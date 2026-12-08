@@ -69,10 +69,18 @@
     </div>
     <div id="petBar" class="hidden"><div class="pn"><span id="petName"></span><small id="petSkill"></small></div><div class="bar pethp"><div id="petHp"></div></div><div class="bar xp"><div id="petXp"></div></div></div>
     <div id="mapName"></div>
-    <div id="quest"><div class="qh"><span id="questKind">📜 任務</span><button id="btnLog" title="任務日誌 (L)">日誌</button></div><div id="questText"></div><div class="qdir"><div id="questArrow">⬆</div><span id="questDist"></span></div></div>
+    <div id="quest"><div class="qh"><span id="questKind">📜 任務</span></div><div id="questText"></div><div class="qdir"><div id="questArrow">⬆</div><span id="questDist"></span></div></div>
     <div id="dialog" class="hidden"><div class="dn"><b id="dlgName"></b><small id="dlgTitle"></small></div><div id="dlgText"></div><div id="dlgOpts"></div></div>
-    <div id="mapWrap"><canvas id="minimap" width="170" height="170"></canvas><div class="n">N</div></div>
-    <div id="topBtns"><button id="btnBag" title="背包 (B)">🎒</button><button id="btnBook" title="技能書 (K)">📖</button><button id="btnLog2" title="任務日誌 (L)">📜</button><button id="btnHelp" title="說明 (H)">?</button><button id="btnPause" title="暫停 (Esc)">⏸</button></div>
+    <div id="mapWrap" title="打開大地圖 (M)"><canvas id="minimap" width="170" height="170"></canvas><div class="n">N</div><div class="zoom">🔍</div></div>
+    <nav id="topBtns" aria-label="選單">
+      <button id="btnMap" class="hb" title="大地圖 (M)"><i>🗺️</i><span>地圖</span><kbd>M</kbd></button>
+      <button id="btnDungeon" class="hb hot" title="副本 (U)"><i>⚔️</i><span>副本</span><kbd>U</kbd></button>
+      <button id="btnLog" class="hb" title="任務日誌 (L)"><i>📜</i><span>日誌</span><kbd>L</kbd></button>
+      <button id="btnBag" class="hb" title="背包 (B)"><i>🎒</i><span>背包</span><kbd>B</kbd></button>
+      <button id="btnBook" class="hb" title="技能書 (K)"><i>📖</i><span>技能</span><kbd>K</kbd></button>
+      <button id="btnHelp" class="hb" title="說明 (H)"><i>❔</i><span>說明</span><kbd>H</kbd></button>
+      <button id="btnPause" class="hb" title="暫停 (Esc)"><i>⏸️</i><span>暫停</span><kbd>Esc</kbd></button>
+    </nav>
     <div id="bossbar" class="hidden"><div id="bossName"></div><div class="bb"><div id="bossFill"></div></div></div>
     <div id="skillbar"></div>
     <div id="camWrap" class="hidden">
@@ -92,6 +100,26 @@
     <div id="ultWarn" role="alert"></div>
   </div>
 
+  <div id="worldmap" class="panel hidden" role="dialog" aria-labelledby="wmTitle">
+    <h2 id="wmTitle">🗺 大地圖</h2>
+    <div class="wmWrap">
+      <canvas id="wmCanvas" width="560" height="560" aria-label="地圖：點擊任一處自動導路"></canvas>
+      <aside>
+        <button id="wmQuest" class="big">📍 導航到任務目標<span class="g">☝️ 比 1 / 1</span></button>
+        <button id="wmCancel" class="alt hidden">✋ 取消自動導路</button>
+        <h4>前往其他地圖 <small>會自動一路走過傳送門</small></h4>
+        <div id="wmMaps"></div>
+        <div class="wmLegend"><span><i style="background:#ffd23f"></i>有任務的人</span><span><i style="background:#7fd4ff"></i>傳送門</span><span>👑 Boss</span><span><i style="background:#ff6b6b"></i>怪物</span><span>🚩 目的地</span></div>
+        <button id="wmClose" class="alt">關閉<span class="g">✌️ 比 2 / M</span></button>
+      </aside>
+    </div>
+  </div>
+  <div id="dungeons" class="panel hidden" role="dialog" aria-labelledby="dgTitle">
+    <h2 id="dgTitle">⚔️ 副本 <small>不用跑地圖，從這裡直接傳送進去；離開後會回到原地</small></h2>
+    <div id="dgList"></div>
+    <div id="dgMsg" role="status"></div>
+    <button id="dgClose" class="alt">關閉<span class="g">✌️ 比 2 / U</span></button>
+  </div>
   <div id="questlog" class="panel hidden"><h2>📜 任務日誌 <small>點選任務即可追蹤</small></h2><div id="qlBody"></div><button id="qlClose" class="alt">關閉 (L)</button></div>
   <div id="fade"></div>
   <div id="skillbook" class="panel hidden">
@@ -120,7 +148,8 @@
       <div class="hg"><span class="e">💎</span><b>走到村莊中央的櫻花水晶</b><p>切換職業：比 1 = 切換、比 2 = 看下一個職業。每個職業的等級和技能分開保留</p><kbd>1 / 2</kbd></div>
       <div class="hg"><span class="e">🎒</span><b>背包與裝備</b><p>打怪會掉裝備，走過去自動撿；按 B 或右上 🎒 打開背包，可一鍵穿上更好的、強化、分解</p><kbd>B</kbd></div>
       <div class="hg"><span class="e">⚠️</span><b>Boss 小招／大招</b><p>畫面上方跳出警告時照著提示做：離開紅色範圍、躲進綠圈。大招幾乎一擊必殺！</p><kbd>—</kbd></div>
-      <div class="hg"><span class="e">🏯</span><b>試煉之塔</b><p>Lv.10 起找村裡的諾娃：配合你等級的 4 波怪物＋Boss，限時 5 分鐘，每天 3 個寶箱。</p><kbd>—</kbd></div>
+      <div class="hg"><span class="e">🏯</span><b>副本（試煉之塔）</b><p>Lv.10 起按右上 ⚔️ 副本 直接傳送進去（不用跑去找諾娃），離開後回到原地。配合你等級的 4 波怪物＋Boss，限時 5 分鐘，每天 3 個寶箱。</p><kbd>U</kbd></div>
+      <div class="hg"><span class="e">🗺️</span><b>大地圖與自動導路</b><p>點小地圖或按 M 打開大地圖，點任一處角色就會自己走過去；也能一路走到別張地圖。比 1 = 導航到任務目標，自己移動就會取消</p><kbd>M</kbd></div>
       <div class="hg"><span class="e">🌀</span><b>走進櫻花傳送門</b><p>前往下一張地圖；任務箭頭會指向該走的門</p><kbd>L 任務日誌</kbd></div>
     </div>
     <p class="tip">💡 每個手勢都需要「穩定維持約 0.2 秒」才會觸發，同一個手勢要先放下再做一次才能重複施放，這是為了避免誤判。紅色圓圈是怪物的攻擊預告，快閃開！</p>

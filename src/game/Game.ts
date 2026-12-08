@@ -29,6 +29,7 @@ import { AutoQuality, PRESETS } from '../core/quality';
 import { rollItem, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
 import { BOSS_ULTS, ultScale, ultDuration, type Zone, type UltDef } from './bossUlts';
 import type { Tutorial } from './Tutorial';
+import { buildGrid, findPath, cellFor, type NavGrid, type Pt } from './nav';
 import { planDungeon, runsLeft, today, clock, emptyDungeon, DUNGEON_TIME, DUNGEON_MIN_LEVEL, DUNGEON_RUNS_PER_DAY, type DungeonPlan, type DungeonState } from './dungeon';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
@@ -87,6 +88,16 @@ export class Game implements MonsterHost, PetHost {
   /** 試煉之塔: daily chest counter (saved) and the run in progress (not saved — leaving or reloading ends it). */
   dungeon: DungeonState = emptyDungeon();
   run: { plan: DungeonPlan; wave: number; endsAt: number; startedAt: number; mobs: Monster[]; nextAt: number; done: boolean; clockT: number } | null = null;
+  /** Where a 副本 quick-teleport came from: leaving the instance (exit portal, time-out, defeat) goes back here. */
+  towerReturn: { map: MapId; at: [number, number] } | null = null;
+  /**
+   * 大地圖 click-to-walk: the final destination (possibly in another map), the waypoints for the current map and
+   * stuck detection. Any manual movement input cancels it.
+   */
+  nav: { map: MapId; x: number; z: number; label: string; path: Pt[]; i: number; bestD: number; stuckT: number; replans: number } | null = null;
+  private navCache: { def: MapDef; g: NavGrid } | null = null;
+  /** Gesture/keyboard intents while the game is paused (the 大地圖 / 副本 panels listen to 比 1 / 比 2 there). */
+  pausedIntent: ((it: ReturnType<Controls['update']>) => void) | null = null;
   /** Auto-salvage on pickup: -1 off, otherwise the highest rarity index that is turned into 強化石 straight away. */
   autoSalvage = -1;
   bossKills = new Set<string>();
@@ -281,8 +292,11 @@ export class Game implements MonsterHost, PetHost {
     for (const n of this.npcs) this.world.scene.add(n.root);
     this.spawnT = 0.5; this.portalBlockT = 1.5;
     this.hud.setMapName(def.name, def.recLevel === '—' ? def.subtitle : `建議 ${def.recLevel}`);
+    this.hud.miniBg = def.palette.grassA;
     this.questToasts(this.quests.onEvent({ type: 'enter', map: id }));
     this.traveling = false;
+    // continue a cross-map 大地圖 route on the far side of the portal
+    if (this.nav && (def.instance || !this.planNav())) this.cancelNav(def.instance ? '' : '自動導路停止：這張地圖找不到路');
     if (fade) { await this.hud.fade(false); this.hud.banner(def.name, def.subtitle); }
     this.prefetchNeighbours();
   }
@@ -297,6 +311,7 @@ export class Game implements MonsterHost, PetHost {
   }
 
   private async travel(pt: Portal) {
+    if (this.map.instance) { await this.leaveDungeon(); return; }
     if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學，再出發冒險吧！'); this.portalBlockT = 3; return; }
     const dest = MAPS[pt.to];
     if (this.player.level < dest.minLevel) {
@@ -308,6 +323,8 @@ export class Game implements MonsterHost, PetHost {
       this.portalBlockT = 1.2;
       return;
     }
+    // a route that ended on this portal is done; a cross-map route continues on the other side (enterMap re-plans)
+    if (this.nav && this.nav.map === this.map.id) this.nav = null;
     this.save();
     await this.enterMap(pt.to, arrivalAt(MAPS[pt.to], pt.toPortal));
     this.save();
@@ -329,7 +346,7 @@ export class Game implements MonsterHost, PetHost {
 
     if (this.mode === 'menu') this.menuTick(rawDt);
     else if (!this.paused) this.playTick(dt);
-    else this.controls.update();
+    else { const it = this.controls.update(); if (this.mode === 'play') this.pausedIntent?.(it); }
 
     this.world.update(dt || rawDt * 0.0, this.player?.pos ?? new THREE.Vector3());
     this.vfx.update(dt);
@@ -404,6 +421,11 @@ export class Game implements MonsterHost, PetHost {
     const acting = now < p.actionUntil;
     const dodging = now < p.dodgeUntil;
 
+    if (this.nav) {
+      // manual input always wins over the auto-walk (and ends it)
+      if (Math.hypot(it.move.x, it.move.y) > 0.15) this.cancelNav('🧭 已取消自動導路');
+      else { const w = this.navStep(dt); if (w) wish.copy(w); }
+    }
     this.lastWish.copy(wish);
     const ui = this.hud.skillBookOpen || this.hud.dialogOpen;
     if (!ui) {
@@ -1148,7 +1170,8 @@ export class Game implements MonsterHost, PetHost {
 
   private respawn() {
     const p = this.player;
-    if (this.run && !this.run.done) { this.run = null; p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp; p.anim.unlock(); p.anim.loop(p.def.idle, 0.01); this.hud.death(false); this.hud.banner('試煉失敗…', '回到櫻花村。準備好再來找諾娃挑戰！'); this.enterMap('village', MAPS.village.start); return; }
+    this.nav = null;
+    if (this.run && !this.run.done) { this.run = null; p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp; p.anim.unlock(); p.anim.loop(p.def.idle, 0.01); this.hud.death(false); this.hud.banner('試煉失敗…', '準備好再從 ⚔️ 副本 挑戰！'); this.leaveDungeon(); return; }
     p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp;
     p.anim.unlock(); p.anim.loop(p.def.idle, 0.01);
     p.pos.set(this.arrival[0], heightAt(this.arrival[0], this.arrival[1]), this.arrival[1]);
@@ -1404,8 +1427,12 @@ export class Game implements MonsterHost, PetHost {
   }
 
   /** Enter the tower with a fresh plan for the current level. Time: O(plan) + map load */
-  async startDungeon() {
-    const plan = planDungeon(this.player.level);
+  async startDungeon(quick = false) {
+    const plan = planDungeon(this.player.level), p = this.player.pos;
+    // Quick-teleport returns you where you stood; entering from 諾娃 returns to the village start (not into her dialog).
+    if (!this.map.instance) this.towerReturn = quick ? { map: this.map.id, at: [p.x, p.z] } : null;
+    this.nav = null;
+    this.save();
     await this.enterMap('tower', MAPS.tower.start);
     this.run = { plan, wave: -1, endsAt: this.now + DUNGEON_TIME + 3, startedAt: this.now + 3, mobs: [], nextAt: this.now + 3, done: false, clockT: 0 };
     this.player.hp = this.player.maxHp; this.player.mp = this.player.maxMp;
@@ -1425,8 +1452,8 @@ export class Game implements MonsterHost, PetHost {
     if (r.done || p.dead) return;
     if (this.now > r.endsAt) {
       this.run = null;
-      this.hud.banner('⏰ 時間到…', '試煉失敗，回到櫻花村');
-      this.enterMap('village', MAPS.village.start);
+      this.hud.banner('⏰ 時間到…', '試煉失敗，送你回去');
+      this.leaveDungeon();
       return;
     }
     r.mobs = r.mobs.filter(m => m.alive && !m.removed);
@@ -1469,6 +1496,118 @@ export class Game implements MonsterHost, PetHost {
     this.vfx.pillar(p.pos, '#ffe27a', 16, 2);
     this.save();
     this.onGearChange?.();
+  }
+
+  /** Leave the instance: back to where the quick-teleport started, else the village start. Time: map load */
+  async leaveDungeon() {
+    const r = this.towerReturn ?? { map: 'village' as MapId, at: MAPS.village.start };
+    this.towerReturn = null;
+    // level protection still holds: the class can't change inside the tower, so the origin map stays open to it
+    await this.enterMap(MAPS[r.map].minLevel <= this.player.level ? r.map : 'village', r.at);
+    this.save();
+  }
+
+  /**
+   * One card per instanced content for the ⚔️ 副本 panel (today: 試煉之塔). Kept as a list so a new dungeon is one entry.
+   * @return cards with the live gate state (level, chests left, best time, today's line-up)
+   */
+  dungeonCards() {
+    const p = this.player, plan = planDungeon(Math.max(p.level, DUNGEON_MIN_LEVEL));
+    return [{
+      id: 'tower', icon: '🗼', name: '試煉之塔', desc: `配合你的等級：4 波怪物 → Boss（小招、大招都會用），限時 ${clock(DUNGEON_TIME)}`,
+      minLevel: DUNGEON_MIN_LEVEL, level: p.level, inside: this.map.id === 'tower',
+      chests: runsLeft(this.dungeon), chestsMax: DUNGEON_RUNS_PER_DAY,
+      best: this.dungeon.best != null ? clock(this.dungeon.best) : null,
+      lineup: `${plan.source.name} 的怪物＋${monsterById(plan.boss.id).name}`,
+      reward: `裝備 ×${plan.reward.gear}（${RARITIES[plan.reward.minRarity].name}以上）・💎${plan.reward.stones}・藥水 ×${plan.reward.potions}・EXP ${plan.reward.xp}`,
+    }];
+  }
+
+  /**
+   * ⚔️ 副本 panel → teleport straight into the dungeon from anywhere. Same gates as 諾娃: Lv.10, tutorial done.
+   * @return null on success, otherwise the reason shown in the panel
+   */
+  async quickDungeon(id: string): Promise<string | null> {
+    if (id !== 'tower') return '沒有這個副本';
+    if (this.mode !== 'play' || this.traveling) return '現在不能傳送';
+    if (this.tutorial && !this.tutorial.done) return '先完成或跳過訓練場教學，再挑戰副本吧！';
+    if (this.player.dead) return '倒下時不能傳送';
+    if (this.player.level < DUNGEON_MIN_LEVEL) return `需要 Lv.${DUNGEON_MIN_LEVEL}（目前 Lv.${this.player.level}）`;
+    if (this.map.id === 'tower') return '你已經在試煉之塔裡了';
+    await this.startDungeon(true);
+    return null;
+  }
+
+  // ───────────────────────── 大地圖 auto-walk ─────────────────────────
+  /** Walkability grid of the current map (built on first use, cached per map). Time: O(cells) ≈ 30–60 ms once */
+  navGrid(): NavGrid {
+    if (this.navCache?.def !== this.map) {
+      const R = this.map.playRadius - 0.4;
+      const ok = (x: number, z: number) => x * x + z * z < R * R && heightAt(x, z) > WATER_LEVEL - 0.35 && normalAt(x, z).y > 0.55;
+      this.navCache = { def: this.map, g: buildGrid(this.map.playRadius, cellFor(this.map.playRadius), ok, this.world.obstacles) };
+    }
+    return this.navCache.g;
+  }
+
+  /**
+   * Start walking to a point, in this map or another one (portal by portal, using the quest arrow's routing).
+   * @param map target map @param x @param z target point @param label shown on arrival
+   * @return false (with a toast) when it can't be done: instance maps, level gates, unreachable spot
+   */
+  navigateTo(map: MapId, x: number, z: number, label = ''): boolean {
+    if (this.mode !== 'play' || this.player.dead) return false;
+    if (this.tutorial && !this.tutorial.done && map !== this.map.id) { this.hud.toast('先完成或跳過訓練場教學，再出發冒險吧！'); return false; }
+    const dest = MAPS[map];
+    if (dest.instance && map !== this.map.id) { this.hud.toast('副本請從 ⚔️ 副本 傳送進入'); return false; }
+    if (this.map.instance && map !== this.map.id) { this.hud.toast('在副本裡不能前往其他地圖，先離開副本吧'); return false; }
+    if (this.player.level < dest.minLevel) { this.hud.toast(`🔒 ${dest.name} 需要 Lv.${dest.minLevel}`); return false; }
+    this.nav = { map, x, z, label, path: [], i: 0, bestD: Infinity, stuckT: 0, replans: 0 };
+    if (!this.planNav()) { this.nav = null; this.hud.toast('那裡走不過去喔，換個地方點點看'); return false; }
+    this.hud.toast(`🧭 自動導路：${label || (map === this.map.id ? '標記點' : dest.name)}${map !== this.map.id ? `（經由 ${routeTo(this.map.id, map)?.label ?? ''}）` : ''}・移動就會取消`);
+    return true;
+  }
+
+  /** Walk to the tracked quest's target (or the portal toward it). @return false when there is nothing to walk to */
+  navigateToQuest(): boolean {
+    const id = this.quests.state.tracked && this.quests.isActive(this.quests.state.tracked) ? this.quests.state.tracked : this.quests.activeList()[0]?.id;
+    if (!id) { this.hud.toast('目前沒有追蹤中的任務'); return false; }
+    const d = questById(id), t = this.questTarget(d);
+    if (!t) { this.hud.toast('任務目標就在這張地圖附近，到處找找看吧'); return false; }
+    return this.navigateTo(t.dest.map, t.dest.x, t.dest.z, `任務：${d.title}`);
+  }
+
+  cancelNav(msg = '') { if (this.nav && msg) this.hud.toast(msg); this.nav = null; }
+
+  /** (Re)plan the path for this map: straight to the target, or to the next portal toward its map. */
+  private planNav(): boolean {
+    const n = this.nav!;
+    let tx = n.x, tz = n.z;
+    if (n.map !== this.map.id) { const pt = routeTo(this.map.id, n.map); if (!pt) return false; tx = pt.x; tz = pt.z; }
+    const path = findPath(this.navGrid(), this.player.pos, { x: tx, z: tz });
+    if (!path) return false;
+    n.path = path; n.i = 0; n.bestD = Infinity; n.stuckT = 0;
+    return true;
+  }
+
+  /** Steering for this frame. @return unit world-space direction, or null to stand still. Time: O(1) */
+  private navStep(dt: number): THREE.Vector3 | null {
+    const n = this.nav!, p = this.player.pos;
+    let wp = n.path[n.i];
+    while (wp && Math.hypot(wp.x - p.x, wp.z - p.z) < (n.i === n.path.length - 1 ? 0.9 : 1.4)) { n.i++; n.bestD = Infinity; n.stuckT = 0; wp = n.path[n.i]; }
+    if (!wp) {
+      // in the target map: arrived. Otherwise we stand on the portal and travel() takes over next frame.
+      if (n.map === this.map.id) { this.hud.toast(`📍 抵達${n.label ? `：${n.label}` : '目的地'}`); this.nav = null; }
+      return null;
+    }
+    const d = Math.hypot(wp.x - p.x, wp.z - p.z);
+    if (d < n.bestD - 0.25) { n.bestD = d; n.stuckT = 0; } else n.stuckT += dt;
+    // Edge case: a monster or the pet body-blocks the hero → re-plan a few times, then give up rather than jog in place.
+    if (n.stuckT > 2.5) {
+      if (n.replans++ < 3 && this.planNav()) return null;
+      this.cancelNav('路被擋住了，自動導路停止');
+      return null;
+    }
+    return new THREE.Vector3(wp.x - p.x, 0, wp.z - p.z).normalize();
   }
 
   // ───────────────────────── pets ─────────────────────────
@@ -1633,7 +1772,7 @@ export class Game implements MonsterHost, PetHost {
   }
 
   /** Where the tracker arrow should point: this map's target, or the portal toward another map. */
-  private questTarget(d: QuestDef): { x: number; z: number; label: string } | null {
+  private questTarget(d: QuestDef): { x: number; z: number; label: string; dest: { map: MapId; x: number; z: number } } | null {
     const { obj } = this.quests.nextStep(d.id);
     let map: MapId | null = null, x = 0, z = 0;
     const npcAt = (id: string) => { for (const m of Object.values(MAPS)) { const n = m.npcs.find(k => k.id === id); if (n) return { map: m.id, x: n.x, z: n.z }; } return null; };
@@ -1643,9 +1782,15 @@ export class Game implements MonsterHost, PetHost {
     else if (obj.type === 'reach') { map = obj.map; }
     else if ((obj.type === 'kill' || obj.type === 'collect') && obj.map) { map = obj.map; const o = MAPS[obj.map]; x = o.start[0]; z = o.start[1]; if (map === this.map.id) return null; }
     if (!map) return null;
-    if (map !== this.map.id) { const pt = routeTo(this.map.id, map); return pt ? { x: pt.x, z: pt.z, label: pt.label } : null; }
+    const dest = { map, x, z };
+    if (map !== this.map.id) {
+      const pt = routeTo(this.map.id, map);
+      // 'reach' / kill objectives have no point in their map: arrive at its start and let the player look around
+      if (obj && (obj.type === 'reach' || obj.type === 'kill' || obj.type === 'collect')) { dest.x = MAPS[map].start[0]; dest.z = MAPS[map].start[1]; }
+      return pt ? { x: pt.x, z: pt.z, label: pt.label, dest } : null;
+    }
     if (obj?.type === 'reach') return null;
-    return { x, z, label: '' };
+    return { x, z, label: '', dest };
   }
 
   private scrollGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 12);
@@ -2007,6 +2152,6 @@ export class Game implements MonsterHost, PetHost {
     for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: this.player.level < MAPS[pt.to].minLevel ? '#ff8a8a' : '#7fd4ff', r: 6 });
     for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
     for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
-    this.hud.minimap(p.pos, p.yaw, this.camYaw, dots);
+    this.hud.minimap(p.pos, p.yaw, this.camYaw, dots, this.nav ? this.nav.path.slice(this.nav.i) : null);
   }
 }
