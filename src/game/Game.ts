@@ -695,7 +695,8 @@ export class Game implements MonsterHost {
   private damageMonster(m: Monster, mul: number, s: SkillDef) {
     const p = this.player;
     const crit = Math.random() < 0.12;
-    const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1)));
+    // golems' armor shows up in the number the player sees, so "this one is tanky" reads instantly
+    const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1) * (1 - (m.def.armor ?? 0))));
     const killed = m.damage(dmg, this.now);
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 0.3), this.camera, crit ? `${dmg}!` : `${dmg}`, crit ? 'crit' : '');
     this.vfx.burst(m.pos.clone().setY(m.pos.y + m.height * 0.5), crit ? '#ffe066' : '#ffffff', crit ? 16 : 8, 4, 0.45, 0.35);
@@ -717,23 +718,33 @@ export class Game implements MonsterHost {
     this.vfx.telegraph(center, radius, delay);
     this.later.push({ at: this.now + delay, fn: () => {
       if (!m.alive) return;
-      this.vfx.burst(center.clone().setY(center.y + 0.3), m.def.kind === 'slime' ? m.def.color! : '#c9a0ff', 24, 5, 0.6, 0.5, -6, 2);
+      this.vfx.burst(center.clone().setY(center.y + 0.3), m.def.color2 ?? m.def.color ?? '#c9a0ff', 24, 5, 0.6, 0.5, -6, 2);
       if (m.def.boss) { this.vfx.ring(center, '#ff6680', radius, 0.4); this.shake(0.4); }
       const p = this.player;
       if (!p.dead && Math.hypot(p.pos.x - center.x, p.pos.z - center.z) < radius + 0.4) this.hurtPlayer(dmg);
     } });
   }
 
-  shootAtPlayer(m: Monster, from: THREE.Vector3, dmg: number) {
-    this.later.push({ at: this.now + 0.45, fn: () => {
+  /** @param angle yaw offset (rad) so volleys fan out; the centre shot always aims at the player. */
+  shootAtPlayer(m: Monster, from: THREE.Vector3, dmg: number, angle = 0, delay = 0.45) {
+    const col = m.def.color2 ?? '#b070ff';
+    this.later.push({ at: this.now + delay, fn: () => {
       if (!m.alive) return;
       const to = this.player.pos.clone().setY(this.player.pos.y + 1);
-      const dir = to.sub(from).normalize();
-      const obj = this.vfx.orb('#b070ff', 0.45);
+      const dir = to.sub(from).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+      const obj = this.vfx.orb(col, 0.45);
       obj.position.copy(from);
-      this.projectiles.push({ obj, vel: dir.multiplyScalar(13), life: 2, skill: null as any, hit: new Set(), radius: 0.5, dmgMul: 1, color: '#b070ff', enemy: true, dmg });
+      this.projectiles.push({ obj, vel: dir.multiplyScalar(13), life: 2, skill: null as any, hit: new Set(), radius: 0.5, dmgMul: 1, color: col, enemy: true, dmg });
     } });
   }
+
+  /** Telegraph centred on the player's current spot (rain-style boss moves). */
+  playerSpot(spread: number) {
+    const p = this.player.pos, a = Math.random() * Math.PI * 2, r = Math.random() * spread;
+    return new THREE.Vector3(p.x + Math.cos(a) * r, 0, p.z + Math.sin(a) * r);
+  }
+
+  puff(at: THREE.Vector3, color: string) { this.vfx.burst(at.clone().setY(at.y + 1), color, 30, 4, 0.6, 0.6, -1, 2); }
 
   async summon(m: Monster, id: string, n: number) {
     for (let i = 0; i < n; i++) {
@@ -774,7 +785,7 @@ export class Game implements MonsterHost {
     const p = this.player;
     const xp = Math.round(m.def.xp * (1 + (m.level - m.def.level) * 0.2) * (m.level < p.level - 6 ? 0.3 : 1));
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 1), this.camera, `+${xp} EXP`, 'xp');
-    this.vfx.burst(m.pos.clone().setY(m.pos.y + 0.6), m.def.kind === 'slime' ? m.def.color! : '#e8dcff', 40, 6, 0.7, 0.8, -6, 3);
+    this.vfx.burst(m.pos.clone().setY(m.pos.y + 0.6), m.def.color ?? '#e8dcff', 40, 6, 0.7, 0.8, -6, 3);
     p.kills++;
     this.gainXp(xp);
     this.questToasts(this.quests.onEvent({ type: 'kill', monster: m.def.id, map: this.map.id }));
@@ -1061,7 +1072,8 @@ export class Game implements MonsterHost {
         const pool = (M.bands.find(b => dO < b.d) ?? M.bands[M.bands.length - 1]).pool;
         const id = pool[Math.floor(Math.random() * pool.length)];
         // pack spawns feel livelier than lone wanderers
-        const pack = monsterById(id).kind === 'slime' ? 1 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * 2);
+        const k = monsterById(id).kind;
+        const pack = k === 'slime' || k === 'mushroom' ? 1 + Math.floor(Math.random() * 3) : k === 'golem' ? 1 : 1 + Math.floor(Math.random() * 2);
         for (let k = 0; k < pack; k++) this.spawnMonster(id, new THREE.Vector3(x + (Math.random() - 0.5) * 5, 0, z + (Math.random() - 0.5) * 5), Math.random() < 0.3 ? 1 : 0);
         break;
       }

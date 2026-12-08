@@ -76,7 +76,9 @@ export class World {
     for (const r of def.ruins ?? []) this.buildRuins(r.x, r.z, r.n, r.glow);
     this.buildPortals();
     this.buildClouds();
-    if (def.foliage.petals) this.buildPetals();
+    for (const pr of def.foliage.props ?? []) this.buildProps(pr);
+    const parts = def.foliage.particles ?? (def.foliage.petals ? 'petal' : null);
+    if (parts) this.buildPetals(parts);
   }
 
   /** Free every GPU resource the map created. Shared assets (toon ramp, glTF models) are not owned here. Time: O(objects) */
@@ -294,7 +296,7 @@ export class World {
     // Flowers: tiny emissive-tinted petals so meadows sparkle under bloom.
     const fGeo = new THREE.IcosahedronGeometry(0.16, 0);
     const flowers = new THREE.InstancedMesh(fGeo, toon({ color: '#ffffff', rim: 0.2 }), F.flowers);
-    const palette = ['#ffffff', '#ffd1e8', '#fff28a', '#c6b5ff', '#ff9ec7', '#a5e3ff'].map(c => new THREE.Color(c));
+    const palette = (F.flowerColors ?? ['#ffffff', '#ffd1e8', '#fff28a', '#c6b5ff', '#ff9ec7', '#a5e3ff']).map(c => new THREE.Color(c));
     n = 0;
     for (let tries = 0; n < F.flowers && tries < F.flowers * 30; tries++) {
       const x = (rand() - 0.5) * S * 0.85, z = (rand() - 0.5) * S * 0.85;
@@ -418,7 +420,16 @@ export class World {
     this.add(this.clouds);
   }
 
-  private buildPetals() {
+  /** Per-type look: [colour A, colour B, fall speed, sideways drift, stretch, glow]. */
+  private static PARTICLES = {
+    petal: ['1.0,0.55,0.72', '1.0,0.75,0.86', 1.2, 1.5, 1.7, 0.85],
+    snow: ['0.95,0.97,1.0', '0.8,0.9,1.0', 1.6, 0.6, 1.0, 0.9],
+    spore: ['0.85,1.0,0.45', '0.75,1.0,0.8', -0.35, 0.4, 1.0, 0.7],
+    star: ['1.0,0.92,0.55', '1.0,0.65,0.95', 0.25, 0.3, 1.0, 1.0],
+  } as const;
+
+  private buildPetals(kind: keyof typeof World.PARTICLES) {
+    const [ca, cb, fall, drift, stretch, alpha] = World.PARTICLES[kind];
     const N = 900, R = 40;
     const pos = new Float32Array(N * 3), seed = new Float32Array(N);
     for (let i = 0; i < N; i++) { pos.set([(rand() - 0.5) * 2 * R, rand() * 20, (rand() - 0.5) * 2 * R], i * 3); seed[i] = rand(); }
@@ -430,16 +441,55 @@ export class World {
       uniforms: { uTime: this.time as any, uFocus: this.focus as any, uR: { value: R } },
       vertexShader: `uniform float uTime; uniform vec3 uFocus; uniform float uR; attribute float aSeed; varying float vS;
         void main(){ vec3 p = position; float t = uTime*(0.6+aSeed*0.6);
-          p.y = mod(p.y - t*1.2, 20.0); p.x += sin(t + aSeed*20.0)*2.0 + t*1.5; p.z += cos(t*0.7+aSeed*9.0)*1.5;
+          p.y = mod(p.y - t*${fall.toFixed(2)}, 20.0); p.x += sin(t + aSeed*20.0)*2.0 + t*${drift.toFixed(2)}; p.z += cos(t*0.7+aSeed*9.0)*1.5;
           vec2 rel = mod(p.xz - uFocus.xz + uR, 2.0*uR) - uR;
           vec3 w = vec3(uFocus.x + rel.x, uFocus.y + p.y - 4.0, uFocus.z + rel.y);
           vec4 mv = viewMatrix*vec4(w,1.0); gl_Position = projectionMatrix*mv; gl_PointSize = min(12.0, (4.0 + aSeed*4.0) * (30.0 / -mv.z)); vS = aSeed; }`,
-      fragmentShader: `varying float vS; void main(){ vec2 c = gl_PointCoord - 0.5; c.x *= 1.7; float d = length(c); if (d > 0.5) discard;
-          gl_FragColor = vec4(mix(vec3(1.0,0.55,0.72), vec3(1.0,0.75,0.86), vS), 0.85 * smoothstep(0.5, 0.3, d)); }`,
+      fragmentShader: `varying float vS; void main(){ vec2 c = gl_PointCoord - 0.5; c.x *= ${stretch.toFixed(2)}; float d = length(c); if (d > 0.5) discard;
+          gl_FragColor = vec4(mix(vec3(${ca}), vec3(${cb}), vS) * ${kind === 'star' || kind === 'spore' ? '1.6' : '1.0'}, ${alpha.toFixed(2)} * smoothstep(0.5, 0.3, d)); }`,
+      blending: kind === 'star' || kind === 'spore' ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
     const petals = new THREE.Points(geo, mat);
     petals.frustumCulled = false;
     this.add(petals);
+  }
+
+  /** Giant mushrooms / glowing crystals: instanced, deterministic per seed, solid obstacles. Time: O(count) */
+  private buildProps(pr: { kind: 'mushroom' | 'crystal'; count: number; color: string; color2: string }) {
+    const S = this.def.size;
+    const spots: { x: number; z: number; s: number; r: number }[] = [];
+    for (let t = 0; spots.length < pr.count && t < pr.count * 30; t++) {
+      const x = (rand() - 0.5) * S * 0.85, z = (rand() - 0.5) * S * 0.85;
+      if (!this.canPlace(x, z, 0.75)) continue;
+      spots.push({ x, z, s: pr.kind === 'mushroom' ? 1.2 + rand() * 2.2 : 0.8 + rand() * 1.8, r: rand() * 6.28 });
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    if (pr.kind === 'mushroom') {
+      const stemGeo = new THREE.CylinderGeometry(0.35, 0.5, 2.4, 10); stemGeo.translate(0, 1.2, 0);
+      const capGeo = new THREE.SphereGeometry(1.4, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5); capGeo.scale(1, 0.6, 1); capGeo.translate(0, 2.3, 0);
+      const stems = new THREE.InstancedMesh(stemGeo, toon({ color: '#fff1dc', rim: 0.4, occlude: true }), spots.length);
+      const caps = new THREE.InstancedMesh(capGeo, toon({ color: pr.color, rim: 0.6, rimColor: pr.color2, emissive: pr.color, emissiveIntensity: 0.25, occlude: true }), spots.length);
+      spots.forEach((o, i) => {
+        m.compose(p.set(o.x, heightAt(o.x, o.z) - 0.1, o.z), q.setFromEuler(e.set((rand() - 0.5) * 0.25, o.r, (rand() - 0.5) * 0.25)), sc.setScalar(o.s));
+        stems.setMatrixAt(i, m); caps.setMatrixAt(i, m);
+        this.obstacles.push({ x: o.x, z: o.z, r: 0.45 * o.s });
+      });
+      for (const im of [stems, caps]) { im.castShadow = im.receiveShadow = true; this.add(im); }
+    } else {
+      const geo = new THREE.OctahedronGeometry(1, 0); geo.scale(0.55, 1.6, 0.55); geo.translate(0, 1.2, 0);
+      const mat = toon({ color: pr.color, emissive: pr.color2, emissiveIntensity: 0.9, rim: 0.9, rimColor: '#ffffff', occlude: true });
+      const im = new THREE.InstancedMesh(geo, mat, spots.length * 3);
+      let n = 0;
+      spots.forEach(o => {
+        for (let k = 0; k < 3; k++) {
+          const a = o.r + k * 2.1, off = k === 0 ? 0 : 0.7 * o.s;
+          m.compose(p.set(o.x + Math.cos(a) * off, heightAt(o.x, o.z) - 0.2, o.z + Math.sin(a) * off), q.setFromEuler(e.set((rand() - 0.5) * 0.6, a, (rand() - 0.5) * 0.6)), sc.setScalar(o.s * (k === 0 ? 1 : 0.55)));
+          im.setMatrixAt(n++, m);
+        }
+        this.obstacles.push({ x: o.x, z: o.z, r: 0.6 * o.s });
+      });
+      im.castShadow = true; this.add(im);
+    }
   }
 
   /** @param dt seconds @param focus player position. Time: O(clouds) */

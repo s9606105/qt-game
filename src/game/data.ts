@@ -100,7 +100,7 @@ export const skillById = (id: string) => SKILLS.find(s => s.id === id)!;
 export const skillsOf = (cls: ClassId) => SKILLS.filter(s => s.cls === cls);
 
 // ── Monsters ──
-export type MonsterKind = 'slime' | 'skeleton';
+export type MonsterKind = 'slime' | 'skeleton' | 'mushroom' | 'ghost' | 'golem';
 export interface MonsterDef {
   id: string; name: string; kind: MonsterKind; model?: string; color?: string;
   level: number; hp: number; atk: number; xp: number; speed: number; scale: number;
@@ -108,6 +108,12 @@ export interface MonsterDef {
   dropTier: number[];      // skill tiers this monster may drop
   dropRate: number;        // chance for a skill scroll
   boss?: boolean;
+  color2?: string;         // secondary colour (mushroom spots, ghost glow, golem crystal)
+  tint?: string;           // recolour a skeleton model (e.g. icy / starlit variants)
+  armor?: number;          // 0..1 damage reduction (golems)
+  /** Signature move so each family plays differently, not just a recolour. */
+  special?: 'spores' | 'blink' | 'quake' | 'volley';
+  bossSkill?: 'queen' | 'knight' | 'mushking' | 'golemking' | 'witch';
 }
 
 export const MONSTERS: MonsterDef[] = [
@@ -118,9 +124,27 @@ export const MONSTERS: MonsterDef[] = [
   { id: 'skel_rog', name: '骷髏盜賊', kind: 'skeleton', model: 'Skeleton_Rogue', level: 8, hp: 200, atk: 22, xp: 66, speed: 5.4, scale: 1, attackRange: 2.2, attackCd: 1.1, aggro: 16, dropTier: [1, 2], dropRate: 0.16 },
   { id: 'skel_mag', name: '骷髏法師', kind: 'skeleton', model: 'Skeleton_Mage', level: 10, hp: 210, atk: 26, xp: 84, speed: 3.8, scale: 1, attackRange: 13, attackCd: 2.4, ranged: true, aggro: 18, dropTier: [2], dropRate: 0.18 },
   { id: 'skel_war', name: '骷髏戰士', kind: 'skeleton', model: 'Skeleton_Warrior', level: 12, hp: 360, atk: 30, xp: 110, speed: 4.2, scale: 1.15, attackRange: 2.5, attackCd: 1.5, aggro: 16, dropTier: [2, 3], dropRate: 0.12 },
+  // ── v1.4: 蘑菇溼地 ──
+  { id: 'mush_s', name: '小蘑菇', kind: 'mushroom', color: '#ff6f7f', color2: '#ffffff', level: 12, hp: 300, atk: 28, xp: 120, speed: 4.4, scale: 1, attackRange: 2, attackCd: 1.5, aggro: 14, dropTier: [1, 2], dropRate: 0.14, special: 'spores' },
+  { id: 'slime_tox', name: '毒沼史萊姆', kind: 'slime', color: '#a6e05a', level: 13, hp: 360, atk: 30, xp: 135, speed: 4.2, scale: 1.35, attackRange: 2.3, attackCd: 1.5, aggro: 14, dropTier: [1, 2], dropRate: 0.14 },
+  { id: 'mush_big', name: '毒傘蘑菇', kind: 'mushroom', color: '#9b6bff', color2: '#e9ff8a', level: 15, hp: 520, atk: 36, xp: 175, speed: 3.6, scale: 1.45, attackRange: 2.6, attackCd: 1.7, aggro: 15, dropTier: [2], dropRate: 0.16, special: 'spores' },
+  { id: 'ghost_wisp', name: '沼澤鬼火', kind: 'ghost', color: '#d9fff0', color2: '#6dffc8', level: 14, hp: 280, atk: 32, xp: 150, speed: 4.8, scale: 1, attackRange: 12, attackCd: 2.2, ranged: true, aggro: 17, dropTier: [2], dropRate: 0.16, special: 'blink' },
+  // ── v1.4: 冰晶雪原 ──
+  { id: 'slime_ice', name: '雪花史萊姆', kind: 'slime', color: '#bfe8ff', level: 16, hp: 520, atk: 38, xp: 190, speed: 4.4, scale: 1.3, attackRange: 2.3, attackCd: 1.4, aggro: 15, dropTier: [2], dropRate: 0.15 },
+  { id: 'ghost_snow', name: '雪女幽靈', kind: 'ghost', color: '#ffffff', color2: '#8fd8ff', level: 18, hp: 480, atk: 44, xp: 230, speed: 5, scale: 1.15, attackRange: 13, attackCd: 2, ranged: true, aggro: 18, dropTier: [2], dropRate: 0.16, special: 'volley' },
+  { id: 'golem_ice', name: '冰岩魔像', kind: 'golem', color: '#c7d6ea', color2: '#7fd4ff', level: 20, hp: 1100, atk: 58, xp: 290, speed: 2.8, scale: 1, attackRange: 3, attackCd: 2.3, aggro: 14, dropTier: [2, 3], dropRate: 0.14, armor: 0.3, special: 'quake' },
+  { id: 'skel_frost', name: '霜骨騎士', kind: 'skeleton', model: 'Skeleton_Warrior', tint: '#cfe9ff', level: 21, hp: 900, atk: 60, xp: 300, speed: 4.6, scale: 1.15, attackRange: 2.6, attackCd: 1.4, aggro: 16, dropTier: [2, 3], dropRate: 0.12 },
+  // ── v1.4: 星之神殿 ──
+  { id: 'slime_star', name: '星光史萊姆', kind: 'slime', color: '#ffe27a', level: 24, hp: 900, atk: 62, xp: 340, speed: 4.8, scale: 1.35, attackRange: 2.4, attackCd: 1.3, aggro: 16, dropTier: [2, 3], dropRate: 0.14 },
+  { id: 'ghost_star', name: '星夜幽靈', kind: 'ghost', color: '#d8c8ff', color2: '#ff9ef0', level: 25, hp: 820, atk: 66, xp: 360, speed: 5.4, scale: 1.2, attackRange: 14, attackCd: 1.8, ranged: true, aggro: 19, dropTier: [2, 3], dropRate: 0.15, special: 'volley' },
+  { id: 'golem_star', name: '星晶魔像', kind: 'golem', color: '#8e86b8', color2: '#ffd36b', level: 26, hp: 1800, atk: 80, xp: 420, speed: 3, scale: 1.1, attackRange: 3.2, attackCd: 2.1, aggro: 15, dropTier: [3], dropRate: 0.13, armor: 0.35, special: 'quake' },
+  { id: 'skel_star', name: '星辰法師', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#ffe9a8', level: 27, hp: 1100, atk: 76, xp: 430, speed: 4, scale: 1.1, attackRange: 14, attackCd: 2, ranged: true, aggro: 19, dropTier: [3], dropRate: 0.14, special: 'blink' },
   { id: 'dummy', name: '訓練布丁', kind: 'slime', color: '#ffd27a', level: 1, hp: 999999, atk: 0, xp: 0, speed: 0, scale: 1.4, attackRange: 0, attackCd: 999, aggro: 0, dropTier: [], dropRate: 0 },
-  { id: 'boss_slime', name: '史萊姆女王', kind: 'slime', color: '#ffb0e0', level: 10, hp: 2600, atk: 34, xp: 900, speed: 3.6, scale: 4.2, attackRange: 5, attackCd: 2.6, aggro: 24, dropTier: [3], dropRate: 1, boss: true },
-  { id: 'boss_skel', name: '亡靈騎士王', kind: 'skeleton', model: 'Skeleton_Warrior', level: 18, hp: 6000, atk: 48, xp: 2400, speed: 4.6, scale: 2.6, attackRange: 5, attackCd: 2.2, aggro: 26, dropTier: [3], dropRate: 1, boss: true },
+  { id: 'boss_slime', name: '史萊姆女王', kind: 'slime', color: '#ffb0e0', level: 10, hp: 2600, atk: 34, xp: 900, speed: 3.6, scale: 4.2, attackRange: 5, attackCd: 2.6, aggro: 24, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'queen' },
+  { id: 'boss_skel', name: '亡靈騎士王', kind: 'skeleton', model: 'Skeleton_Warrior', level: 18, hp: 6000, atk: 48, xp: 2400, speed: 4.6, scale: 2.6, attackRange: 5, attackCd: 2.2, aggro: 26, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'knight' },
+  { id: 'boss_mush', name: '蘑菇大王', kind: 'mushroom', color: '#ff4f6d', color2: '#fff2a8', level: 17, hp: 5000, atk: 52, xp: 2600, speed: 3.4, scale: 3.6, attackRange: 5, attackCd: 2.4, aggro: 24, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'mushking' },
+  { id: 'boss_golem', name: '冰晶魔像王', kind: 'golem', color: '#dfeaff', color2: '#5fc8ff', level: 23, hp: 9000, atk: 78, xp: 4800, speed: 3.2, scale: 2.4, attackRange: 5.5, attackCd: 2.6, aggro: 26, dropTier: [3], dropRate: 1, boss: true, armor: 0.25, bossSkill: 'golemking' },
+  { id: 'boss_witch', name: '星夜魔女', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#ffb8f0', level: 29, hp: 13000, atk: 96, xp: 9000, speed: 4.4, scale: 2.4, attackRange: 16, attackCd: 2, ranged: true, aggro: 30, dropTier: [3], dropRate: 1, boss: true, bossSkill: 'witch' },
 ];
 export const monsterById = (id: string) => MONSTERS.find(m => m.id === id)!;
 
