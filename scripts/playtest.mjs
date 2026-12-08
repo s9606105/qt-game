@@ -29,15 +29,35 @@ if (y4m !== '-') {
   await page.click('#btnCam');
   await page.waitForSelector('#calib:not(.hidden)', { timeout: 120000 });
   await sleep(1500); await shot('04-calib');
-  await page.waitForSelector('#help:not(.hidden)', { timeout: 120000 });
+  await page.waitForSelector('#tutorial:not(.hidden)', { timeout: 120000 });
 } else {
   await page.click('#btnKb');
-  await page.waitForSelector('#help:not(.hidden)', { timeout: 60000 });
+  await page.waitForSelector('#tutorial:not(.hidden)', { timeout: 60000 });
 }
-await shot('05-help');
-await page.click('#helpClose');
 await g(() => { window.__game.maxDt = 0.2; });
-await sleep(2000); await shot('06-game-start');
+await sleep(1500); await shot('05-tutorial');
+// ── training ground, driven by keyboard ──
+const tut = () => g(() => window.__game.tutorial ? window.__game.tutorial.i : 'done');
+const until = async (target, act, max = 40) => { for (let k = 0; k < max && (await tut()) === target; k++) await act(); };
+await until(0, async () => { await page.keyboard.down('w'); await sleep(600); await page.keyboard.up('w'); });
+console.log('tut after move', await tut());
+await until(1, async () => { await page.keyboard.down('j'); await sleep(700); await page.keyboard.up('j'); });
+await shot('05b-tutorial-attack');
+for (const [step, key] of [[2, '1'], [3, '2'], [4, '3'], [5, '4'], [6, ' ']]) await until(step, async () => { await page.keyboard.press(key); await sleep(900); });
+await g(() => { window.__game.player.hp = 10; });
+await until(7, async () => { await page.keyboard.press('r'); await sleep(900); });
+await until(8, async () => { await page.keyboard.down('e'); await sleep(700); await page.keyboard.up('e'); });
+console.log('tut final', await tut());
+await sleep(1000); await shot('06-tutorial-done');
+// ── input buffer: skill pressed mid-attack must still fire ──
+const buf = await g(async () => {
+  const G = window.__game, p = G.player; p.mp = 999; Object.keys(p.cooldowns).forEach(k => p.cooldowns[k] = 0);
+  const sid = p.equipped[0];
+  return { sid };
+});
+await page.keyboard.down('j'); await sleep(150); await page.keyboard.press('1'); await sleep(250); await page.keyboard.up('j');
+await sleep(1500);
+console.log('buffer test: skill cooldown set =', await g((sid) => window.__game.player.cooldowns[sid] > 0, buf.sid));
 
 const info = () => g(() => { const G = window.__game; const p = G.player; return { fps: G.stats.fps, lv: p.level, xp: p.xp, hp: Math.round(p.hp), mp: Math.round(p.mp), pos: [p.pos.x.toFixed(1), p.pos.z.toFixed(1)], monsters: G.monsters.length, alive: G.monsters.filter(m => m.alive).length, learned: Object.keys(p.learned), kills: p.kills, quest: p.quest, vision: G.controls.status, visFps: G.vision?.fps, delegate: G.vision?.delegate }; });
 console.log('start', JSON.stringify(await info()));

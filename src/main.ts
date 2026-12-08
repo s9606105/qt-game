@@ -9,6 +9,7 @@ import { Player } from './game/Player';
 import { CLASSES, skillsOf, type ClassId } from './game/data';
 import { Vision } from './input/Vision';
 import { loadModel } from './core/assets';
+import { Tutorial } from './game/Tutorial';
 
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, on = true) => $(id).classList.toggle('hidden', !on);
@@ -142,9 +143,18 @@ async function calibrate(v: Vision) {
 
 async function enterGame() {
   await game.start(picked, continuing);
-  show('help');
-  game.paused = true;
+  // New players go straight into the hands-on training ground; returning players get the cheat-sheet.
+  if (!continuing) startTutorial();
+  else { show('help'); game.paused = true; }
 }
+
+function startTutorial() {
+  game.tutorial?.finish(true);
+  const t = new Tutorial(game, () => { if (game.tutorial === t) game.tutorial = null; });
+  game.tutorial = t;
+  t.start();
+}
+$('btnTut').onclick = () => { show('pause', false); game.paused = false; startTutorial(); };
 
 $('helpClose').onclick = () => { show('help', false); game.paused = false; };
 $('btnHelp').onclick = () => { show('help'); game.paused = true; };

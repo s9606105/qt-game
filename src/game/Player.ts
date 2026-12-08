@@ -30,7 +30,7 @@ export class Player {
   buffs: Buff[] = [];
   yaw = 0;
   vel = new THREE.Vector3();
-  dodgeUntil = 0; invulnUntil = 0; dodgeReady = 0; actionUntil = 0;
+  dodgeUntil = 0; invulnUntil = 0; dodgeReady = 0; actionUntil = 0; cancelAt = 0;
   dead = false;
   quest = 0; kills = 0;
 

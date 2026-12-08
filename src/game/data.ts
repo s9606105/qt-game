@@ -118,6 +118,7 @@ export const MONSTERS: MonsterDef[] = [
   { id: 'skel_rog', name: '骷髏盜賊', kind: 'skeleton', model: 'Skeleton_Rogue', level: 8, hp: 200, atk: 22, xp: 66, speed: 5.4, scale: 1, attackRange: 2.2, attackCd: 1.1, aggro: 16, dropTier: [1, 2], dropRate: 0.16 },
   { id: 'skel_mag', name: '骷髏法師', kind: 'skeleton', model: 'Skeleton_Mage', level: 10, hp: 210, atk: 26, xp: 84, speed: 3.8, scale: 1, attackRange: 13, attackCd: 2.4, ranged: true, aggro: 18, dropTier: [2], dropRate: 0.18 },
   { id: 'skel_war', name: '骷髏戰士', kind: 'skeleton', model: 'Skeleton_Warrior', level: 12, hp: 360, atk: 30, xp: 110, speed: 4.2, scale: 1.15, attackRange: 2.5, attackCd: 1.5, aggro: 16, dropTier: [2, 3], dropRate: 0.12 },
+  { id: 'dummy', name: '訓練布丁', kind: 'slime', color: '#ffd27a', level: 1, hp: 999999, atk: 0, xp: 0, speed: 0, scale: 1.4, attackRange: 0, attackCd: 999, aggro: 0, dropTier: [], dropRate: 0 },
   { id: 'boss_slime', name: '史萊姆女王', kind: 'slime', color: '#ffb0e0', level: 10, hp: 2600, atk: 34, xp: 900, speed: 3.6, scale: 4.2, attackRange: 5, attackCd: 2.6, aggro: 24, dropTier: [3], dropRate: 1, boss: true },
   { id: 'boss_skel', name: '亡靈騎士王', kind: 'skeleton', model: 'Skeleton_Warrior', level: 18, hp: 6000, atk: 48, xp: 2400, speed: 4.6, scale: 2.6, attackRange: 5, attackCd: 2.2, aggro: 26, dropTier: [3], dropRate: 1, boss: true },
 ];

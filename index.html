@@ -80,6 +80,8 @@
       </div>
       <div id="faceState"></div><div id="visFps"></div>
     </div>
+    <div id="chargeRing" class="hidden"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42"/><circle id="chargeArc" class="fg" cx="50" cy="50" r="42"/></svg><span id="chargeIcon"></span></div>
+    <div id="bufferHint"></div>
     <div id="toasts"></div>
     <div id="banner"></div>
   </div>
@@ -109,8 +111,9 @@
     <button id="helpClose" class="big">知道了！</button>
   </div>
 
+  <div id="tutorial" class="hidden"><div id="tutBody"></div><button id="tutSkip" class="alt">跳過教學</button></div>
   <div id="death" class="panel hidden"><h2>💫 倒下了…</h2><p><span id="deathSec">5</span> 秒後於村莊復活</p></div>
-  <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
+  <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnTut" class="alt">🎯 訓練場（重看教學）</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
   <div id="hurtFx"></div>
 
   <script type="module" src="/src/main.ts"></script>
