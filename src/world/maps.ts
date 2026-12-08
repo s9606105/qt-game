@@ -31,6 +31,8 @@ export interface MapDef {
   id: MapId;
   name: string; subtitle: string;
   recLevel: string;
+  /** Level protection: the active class must be at least this level to walk through a portal into this map. */
+  minLevel: number;
   seed: number;
   size: number;            // square side in metres
   playRadius: number;      // mountains rise beyond this
@@ -63,7 +65,7 @@ const P = (ax: number, az: number, bx: number, bz: number): Seg => ({ a: [ax, az
 
 export const MAPS: Record<MapId, MapDef> = {
   village: {
-    id: 'village', name: '櫻花村', subtitle: '冒險者的起點・安全區域', recLevel: '—', seed: 11,
+    id: 'village', name: '櫻花村', subtitle: '冒險者的起點・安全區域', recLevel: '—', minLevel: 1, seed: 11,
     size: 220, playRadius: 68, base: 1.0, amp: 5, hills: 2,
     flats: [{ x: 0, z: 0, r0: 44, r1: 66, h: 1.0 }],
     lakes: [],
@@ -89,7 +91,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   meadow: {
-    id: 'meadow', name: '花園草原', subtitle: '史萊姆的樂園', recLevel: 'Lv.1–10', seed: 23,
+    id: 'meadow', name: '花園草原', subtitle: '史萊姆的樂園', recLevel: 'Lv.1–10', minLevel: 1, seed: 23,
     size: 460, playRadius: 190, base: 1.2, amp: 11, hills: 4,
     flats: [{ x: -170, z: 0, r0: 10, r1: 26, h: 2 }, { x: 105, z: -60, r0: 18, r1: 34, h: 3 }],
     lakes: [{ x: -40, z: 70, r: 24 }, { x: 90, z: 95, r: 28 }],
@@ -114,7 +116,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   forest: {
-    id: 'forest', name: '迷霧森林', subtitle: '骷髏開始出沒的地方', recLevel: 'Lv.6–14', seed: 37,
+    id: 'forest', name: '迷霧森林', subtitle: '骷髏開始出沒的地方', recLevel: 'Lv.6–14', minLevel: 4, seed: 37,
     size: 440, playRadius: 180, base: 1.4, amp: 13, hills: 5,
     flats: [{ x: 0, z: 168, r0: 10, r1: 24, h: 2.5 }, { x: 0, z: -168, r0: 10, r1: 24, h: 3 }, { x: 168, z: 0, r0: 10, r1: 24, h: 3 }],
     lakes: [{ x: 70, z: 60, r: 22 }],
@@ -140,7 +142,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   graveyard: {
-    id: 'graveyard', name: '亡靈墓地', subtitle: '亡靈騎士王沉睡之地', recLevel: 'Lv.12+', seed: 53,
+    id: 'graveyard', name: '亡靈墓地', subtitle: '亡靈騎士王沉睡之地', recLevel: 'Lv.12+', minLevel: 9, seed: 53,
     size: 400, playRadius: 160, base: 1.0, amp: 8, hills: 3,
     flats: [{ x: 0, z: 150, r0: 10, r1: 24, h: 2 }, { x: 0, z: -60, r0: 20, r1: 36, h: 2 }, { x: 148, z: -20, r0: 10, r1: 24, h: 2 }],
     lakes: [],
@@ -165,7 +167,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   swamp: {
-    id: 'swamp', name: '蘑菇溼地', subtitle: '巨大蘑菇與鬼火的沼澤', recLevel: 'Lv.12–18', seed: 71,
+    id: 'swamp', name: '蘑菇溼地', subtitle: '巨大蘑菇與鬼火的沼澤', recLevel: 'Lv.12–18', minLevel: 8, seed: 71,
     size: 420, playRadius: 170, base: 0.9, amp: 5, hills: 2,
     flats: [{ x: -160, z: 0, r0: 10, r1: 24, h: 2 }, { x: 80, z: 50, r0: 18, r1: 34, h: 1.8 }],
     lakes: [{ x: -60, z: -60, r: 20 }, { x: 10, z: 70, r: 18 }, { x: 60, z: -50, r: 24 }, { x: -90, z: 80, r: 16 }, { x: 120, z: -100, r: 18 }],
@@ -192,7 +194,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   snowfield: {
-    id: 'snowfield', name: '冰晶雪原', subtitle: '冰岩魔像守護的永凍之地', recLevel: 'Lv.16–24', seed: 89,
+    id: 'snowfield', name: '冰晶雪原', subtitle: '冰岩魔像守護的永凍之地', recLevel: 'Lv.16–24', minLevel: 13, seed: 89,
     size: 460, playRadius: 185, base: 1.6, amp: 14, hills: 6,
     flats: [{ x: 0, z: 175, r0: 10, r1: 24, h: 3 }, { x: 0, z: -70, r0: 20, r1: 38, h: 4 }, { x: 0, z: -175, r0: 10, r1: 24, h: 4 }],
     lakes: [{ x: -80, z: 40, r: 26 }],
@@ -222,7 +224,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   starshrine: {
-    id: 'starshrine', name: '星之神殿', subtitle: '星夜魔女沉睡的天空遺跡', recLevel: 'Lv.24–30', seed: 97,
+    id: 'starshrine', name: '星之神殿', subtitle: '星夜魔女沉睡的天空遺跡', recLevel: 'Lv.24–30', minLevel: 20, seed: 97,
     size: 400, playRadius: 160, base: 2, amp: 9, hills: 4,
     flats: [{ x: 0, z: 152, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 24, r1: 40, h: 3 }],
     lakes: [{ x: 70, z: 50, r: 18 }, { x: -70, z: 40, r: 18 }],

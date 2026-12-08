@@ -139,7 +139,11 @@ export class Game implements MonsterHost {
     this.refreshSkillBar();
     const m = save && MAPS[save.world.map] ? save.world.map : 'village';
     const at: [number, number] = save ? [save.world.x, save.world.z] : MAPS.village.start;
-    await this.enterMap(m, at, false, Math.atan2(at[0], at[1]));
+    // Level protection also covers saves: an old save may sit in a map above this class's level
+    const safe = MAPS[m].minLevel <= this.player.level;
+    const where: MapId = safe ? m : 'village', pos: [number, number] = safe ? at : MAPS.village.start;
+    await this.enterMap(where, pos, false, Math.atan2(pos[0], pos[1]));
+    if (!safe) this.hud.toast(`等級不足以待在「${MAPS[m].name}」，已送回櫻花村`);
     this.save();
     this.vfx.pillar(this.player.pos, CLASSES[cls].color, 10, 1.5);
     this.hud.banner(`${CLASSES[cls].name} 的冒險開始！`, '頭上有「！」的村民有任務可以接・按 H 查看手勢說明');
@@ -195,6 +199,8 @@ export class Game implements MonsterHost {
     next.anim.once('Cheer', 1);
     this.hud.banner(`切換成 ${CLASSES[cls].name}`, `Lv.${next.level}・技能 ${Object.keys(next.learned).length} 種（任務、藥水共用）`);
     this.questToasts(this.quests.refresh());
+    // Switching happens at the village crystal today; this guard keeps level protection true if that ever changes
+    if (this.map.minLevel > next.level) { await this.enterMap('village', MAPS.village.start); this.hud.toast(`${CLASSES[cls].name} 等級不足，已送回櫻花村`); }
     this.save();
   }
 
@@ -249,6 +255,16 @@ export class Game implements MonsterHost {
 
   private async travel(pt: Portal) {
     if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學，再出發冒險吧！'); this.portalBlockT = 3; return; }
+    const dest = MAPS[pt.to];
+    if (this.player.level < dest.minLevel) {
+      // Level protection: bounce the hero back off the gate instead of letting a Lv.1 wander into a Lv.24 map.
+      // Leaving toward an easier map is never blocked, because minLevel only rises along the portal graph.
+      this.hud.banner(`🔒 需要 Lv.${dest.minLevel}`, `「${dest.name}」建議 ${dest.recLevel}・${CLASSES[this.player.cls].name}目前 Lv.${this.player.level}`);
+      const p = this.player.pos, dx = p.x - pt.x, dz = p.z - pt.z, d = Math.hypot(dx, dz) || 1;
+      p.x = pt.x + (dx / d) * 4.5; p.z = pt.z + (dz / d) * 4.5; p.y = heightAt(p.x, p.z); this.player.vel.set(0, 0, 0);
+      this.portalBlockT = 1.2;
+      return;
+    }
     this.save();
     await this.enterMap(pt.to, arrivalAt(MAPS[pt.to], pt.toPortal));
     this.save();
@@ -1367,13 +1383,14 @@ export class Game implements MonsterHost {
     if (this.map.village && p.pos.length() < 45) tags.push({ id: 'crystal', pos: new THREE.Vector3(0, 6.2, 0), html: '💎 櫻花水晶<small>切換職業</small>', cls: '' });
     for (const pt of this.map.portals) {
       const pos = new THREE.Vector3(pt.x, heightAt(pt.x, pt.z) + 6.4, pt.z);
-      if (pos.distanceTo(p.pos) < 70) tags.push({ id: `portal_${pt.id}`, pos, html: `🌀 ${pt.label}`, cls: 'portal' });
+      if (pos.distanceTo(p.pos) < 70) { const need = MAPS[pt.to].minLevel, locked = this.player.level < need;
+        tags.push({ id: `portal_${pt.id}${locked ? '_l' : ''}`, pos, html: locked ? `🔒 ${pt.label}（Lv.${need}）` : `🌀 ${pt.label}`, cls: 'portal' }); }
     }
     this.hud.worldTags(tags, this.camera);
     const dots: { x: number; z: number; c: string; r?: number }[] = [];
     for (const m of this.monsters) if (m.alive) dots.push({ x: m.pos.x, z: m.pos.z, c: m.def.boss ? '#ff2d6a' : '#ff6b6b', r: m.def.boss ? 6 : 3 });
     for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : '#ff9ec7', r: 3.5 });
-    for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: '#7fd4ff', r: 6 });
+    for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: this.player.level < MAPS[pt.to].minLevel ? '#ff8a8a' : '#7fd4ff', r: 6 });
     for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
     for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
     this.hud.minimap(p.pos, p.yaw, this.camYaw, dots);
