@@ -76,6 +76,21 @@ export class HUD {
     el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   }
 
+  /** ⭕ confirmation ring over the hero while a skill gesture is being held (movement never shows it). */
+  chargeRing(screen: { x: number; y: number } | null, icon: string, p: number, slotId: string | null) {
+    const el = $('#chargeRing');
+    document.querySelectorAll('.slot.charging').forEach(s => s.classList.remove('charging'));
+    if (!screen) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.classList.toggle('full', p >= 1);
+    el.style.left = `${screen.x}px`; el.style.top = `${screen.y}px`;
+    ($('#chargeArc') as unknown as SVGCircleElement).style.strokeDashoffset = String(264 * (1 - p));
+    $('#chargeIcon').textContent = icon;
+    if (slotId) $(`#skillbar .slot[data-id="${slotId}"]`)?.classList.add('charging');
+  }
+
+  bufferHint(text: string) { $('#bufferHint').textContent = text; }
+
   toast(html: string, cls = '') {
     const t = document.createElement('div');
     t.className = `toast ${cls}`; t.innerHTML = html;

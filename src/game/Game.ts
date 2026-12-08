@@ -15,10 +15,22 @@ import { HUD } from '../ui/HUD';
 import { Controls } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
+import type { Tutorial } from './Tutorial';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
 interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion'; skillId?: string; t: number; }
 interface Later { at: number; fn: () => void; }
+/** One buffered command. Latest input wins, except a buffered dodge is never overwritten (survival first). */
+type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: number };
+
+/**
+ * Action timing model (see README §2.2):
+ * - Every action commits until its recovery ends (actionUntil); inputs during that time are buffered, not dropped.
+ * - BUFFER_WINDOW: a buffered command expires if it can't start within this time (Souls-style ~0.4–0.6 s).
+ * - Dodge is the only cancel: allowed once the current attack's hit frame has landed (cancelAt), like Elden Ring /
+ *   Monster Hunter Rise recovery-cancel. Before the hit frame it is buffered instead.
+ */
+const BUFFER_WINDOW = 0.6;
 
 const QUESTS = [
   { text: '擊敗 5 隻史萊姆', check: (g: Game) => g.questCounter >= 5, target: null as null | { x: number; z: number } },
@@ -37,6 +49,7 @@ export class Game implements MonsterHost {
   hud = new HUD();
   controls: Controls;
   vision: Vision | null = null;
+  tutorial: Tutorial | null = null;
   player!: Player;
   monsters: Monster[] = [];
   projectiles: Projectile[] = [];
@@ -162,6 +175,7 @@ export class Game implements MonsterHost {
     } else {
       this.updatePlayer(dt, it);
     }
+    this.tutorial?.update(it);
     this.updateMonsters(dt);
     this.updateProjectiles(dt);
     this.updateLoot(dt);
@@ -188,15 +202,13 @@ export class Game implements MonsterHost {
     const acting = now < p.actionUntil;
     const dodging = now < p.dodgeUntil;
 
-    if (it.dodge && now >= p.dodgeReady && !dodging) {
-      const dir = wish.lengthSq() > 0.01 ? wish.clone().normalize() : new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
-      p.vel.copy(dir).multiplyScalar(16);
-      p.dodgeUntil = now + 0.42; p.invulnUntil = now + 0.5; p.dodgeReady = now + 0.9; p.actionUntil = 0;
-      p.yaw = Math.atan2(dir.x, dir.z);
-      p.anim.once('Dodge_Forward', 1.5);
-      this.vfx.burst(p.pos.clone().setY(p.pos.y + 0.3), '#ffffff', 16, 4, 0.5, 0.5, 0, 0.5);
+    this.lastWish.copy(wish);
+    if (!this.hud.skillBookOpen) {
+      if (it.dodge) this.queue({ kind: 'dodge' });
+      if (it.potion) this.queue({ kind: 'potion' });
+      it.skill.forEach((f, i) => { if (f) this.queue({ kind: 'skill', slot: i }); });
+      this.processBuffer();
     }
-    if (it.potion) this.drinkPotion();
 
     if (dodging) {
       p.vel.multiplyScalar(Math.pow(0.02, dt));
@@ -232,23 +244,86 @@ export class Game implements MonsterHost {
     }
     if (speedNow > 4 && Math.random() < dt * 14) this.vfx.burst(p.pos.clone().setY(p.pos.y + 0.1), '#fff3d6', 1, 1, 0.5, 0.4, 0.5, 0.3);
 
-    // attacks & skills (blocked while dodging; skill-book/menu open blocks gestures too)
-    if (dodging || this.hud.skillBookOpen) return;
-    if (it.attack) this.tryCast(p.def.basic, true);
-    const eq = p.equippedSkills();
-    it.skill.forEach((f, i) => { if (f) { const s = eq[i]; if (s) this.tryCast(s, false); else this.hud.toast('這個欄位還沒有技能，打怪收集技能卷軸吧！'); } });
+    // Held basic attack only starts when nothing is committed or buffered (buffered skills take priority).
+    if (it.attack && !this.buffer && !this.hud.skillBookOpen && this.canStart()) this.tryCast(p.def.basic, true);
   }
 
+  buffer: { cmd: Cmd; at: number } | null = null;
+  private lastWish = new THREE.Vector3();
+  /** Fired for every executed command; the tutorial listens to this. */
+  onAction: ((kind: string) => void) | null = null;
+
+  /** Free to start a new committed action? */
+  private canStart() { const p = this.player, now = this.now; return now >= p.actionUntil && now >= p.dodgeUntil; }
+
+  /** Validate cheap failures immediately (feedback now, not 0.6 s later), otherwise buffer. Time: O(1) */
+  private queue(cmd: Cmd) {
+    const p = this.player, now = this.now;
+    if (cmd.kind === 'skill') {
+      const s = p.equippedSkills()[cmd.slot];
+      if (!s) { this.hud.toast('這個欄位還沒有技能，打怪收集技能卷軸吧！'); this.onAction?.(`slot${cmd.slot}`); return; }
+      const cd = (p.cooldowns[s.id] ?? 0) - now;
+      if (cd > BUFFER_WINDOW) { this.hud.toast(`${s.name} 冷卻中（${cd.toFixed(1)} 秒）`); return; }
+      if (p.mp < s.mp) { this.hud.toast('MP 不足'); return; }
+    }
+    if (cmd.kind === 'potion') {
+      if (p.potions <= 0) { this.hud.toast('沒有藥水了…'); this.onAction?.('potion'); return; }
+      if (p.hp >= p.maxHp) { this.hud.toast('生命已滿'); this.onAction?.('potion'); return; }
+    }
+    if (this.buffer?.cmd.kind === 'dodge' && cmd.kind !== 'dodge') return;
+    this.buffer = { cmd, at: now };
+  }
+
+  private processBuffer() {
+    const b = this.buffer, p = this.player, now = this.now;
+    if (!b) return;
+    if (now - b.at > BUFFER_WINDOW) { this.buffer = null; return; }
+    const c = b.cmd;
+    if (c.kind === 'dodge') {
+      if (now < p.dodgeReady || now < p.dodgeUntil) return;
+      // recovery-cancel: only after the current attack's hit frame
+      if (now < p.actionUntil && now < p.cancelAt) return;
+      this.buffer = null;
+      this.doDodge();
+      return;
+    }
+    if (!this.canStart()) return;
+    this.buffer = null;
+    if (c.kind === 'potion') this.drinkPotion();
+    else {
+      const s = p.equippedSkills()[c.slot];
+      if (s && (p.cooldowns[s.id] ?? 0) <= now) { this.tryCast(s, false); this.onAction?.(`slot${c.slot}`); }
+      else if (s) this.buffer = { cmd: c, at: b.at };   // tiny remaining cooldown: keep waiting inside the window
+    }
+  }
+
+  private doDodge() {
+    const p = this.player, now = this.now, wish = this.lastWish;
+    const dir = wish.lengthSq() > 0.01 ? wish.clone().normalize() : new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+    p.vel.copy(dir).multiplyScalar(16);
+    p.dodgeUntil = now + 0.42; p.invulnUntil = now + 0.5; p.dodgeReady = now + 0.9; p.actionUntil = 0;
+    p.yaw = Math.atan2(dir.x, dir.z);
+    p.anim.unlock();
+    p.anim.once('Dodge_Forward', 1.5);
+    this.vfx.burst(p.pos.clone().setY(p.pos.y + 0.3), '#ffffff', 16, 4, 0.5, 0.5, 0, 0.5);
+    this.onAction?.('dodge');
+  }
+
+  /** Potion commits like Souls' flask: 0.6 s lock with slowed movement, heal lands at 0.3 s. */
   private drinkPotion() {
-    const p = this.player;
-    if (p.potions <= 0) { this.hud.toast('沒有藥水了…'); return; }
-    if (p.hp >= p.maxHp) { this.hud.toast('生命已滿'); return; }
+    const p = this.player, now = this.now;
     p.potions--;
-    const amt = Math.round(p.maxHp * 0.45);
-    p.hp = Math.min(p.maxHp, p.hp + amt);
-    this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#7dffa8', 40, 3, 0.7, 1, 2, 3);
-    this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.4), this.camera, `+${amt}`, 'heal');
+    p.actionUntil = now + 0.6; p.cancelAt = now + 0.6;
+    p.anim.once('Use_Item', 1.4);
     this.hud.flashSlot('potion');
+    this.onAction?.('potion');
+    this.later.push({ at: now + 0.3, fn: () => {
+      if (p.dead) return;
+      const amt = Math.round(Math.min(p.maxHp * 0.45, p.maxHp - p.hp));
+      p.hp += amt;
+      this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#7dffa8', 40, 3, 0.7, 1, 2, 3);
+      this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.4), this.camera, `+${amt}`, 'heal');
+    } });
   }
 
   // ───────────────────────── skills ─────────────────────────
@@ -266,7 +341,7 @@ export class Game implements MonsterHost {
     const p = this.player, now = this.now;
     const key = basic ? 'basic' : s.id;
     if ((p.cooldowns[key] ?? 0) > now) return;
-    if (now < p.actionUntil) return;
+    if (!this.canStart()) return;
     if (p.mp < s.mp) { if (!basic) this.hud.toast('MP 不足'); return; }
     p.mp -= s.mp;
     p.cooldowns[key] = now + s.cd;
@@ -281,6 +356,8 @@ export class Game implements MonsterHost {
     const lv = p.learned[s.id] ?? 1;
     const mul = (s.dmg ?? 1) * (1 + 0.15 * (lv - 1));
     const delay = basic ? 0.12 : 0.18;
+    p.cancelAt = now + delay + 0.05;
+    if (basic) this.onAction?.('basic');
     this.later.push({ at: now + delay, fn: () => this.execSkill(s, mul, target) });
   }
 
@@ -767,6 +844,22 @@ export class Game implements MonsterHost {
     const mpOk: Record<string, boolean> = {};
     for (const s of p.equippedSkills()) if (s) { cds[s.id] = Math.max(0, (p.cooldowns[s.id] ?? 0) - now) / s.cd; mpOk[s.id] = p.mp >= s.mp; }
     this.hud.setCooldowns(cds, mpOk);
+    // charge ring
+    const ch = this.vision ? this.controls.charge : null;
+    if (ch && !p.dead) {
+      const eq = p.equippedSkills();
+      const slot = ['Victory', 'Pointing_Up', 'ILoveYou', 'MouthOpen'].indexOf(ch.key);
+      const s = slot >= 0 ? eq[slot] : null;
+      const icon = ch.key === 'Thumb_Up' ? '🧪' : s ? s.icon : '🔒';
+      const sp = p.pos.clone().setY(p.pos.y + 1.2).project(this.camera);
+      this.hud.chargeRing({ x: (sp.x * 0.5 + 0.5) * innerWidth, y: (-sp.y * 0.5 + 0.5) * innerHeight }, icon, ch.p, ch.key === 'Thumb_Up' ? 'potion' : s ? s.id : null);
+    } else this.hud.chargeRing(null, '', 0, null);
+    const b = this.buffer;
+    if (b) {
+      const c = b.cmd;
+      const name = c.kind === 'dodge' ? '翻滾' : c.kind === 'potion' ? '喝藥水' : (p.equippedSkills()[c.slot]?.name ?? '');
+      this.hud.bufferHint(`⏳ 下一招：${name}`);
+    } else this.hud.bufferHint('');
     // nameplates
     this.hud.nameplates(this.monsters.filter(m => m.root.parent).map(m => ({
       id: m.id, pos: m.pos.clone().setY(m.pos.y + m.height + 0.5), name: m.def.name, level: m.level, hp: m.hp, max: m.maxHp, boss: !!m.def.boss,
