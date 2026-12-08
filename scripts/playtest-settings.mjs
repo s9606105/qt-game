@@ -64,7 +64,7 @@ const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnE
 const file = `${out}/${dl.suggestedFilename()}`;
 await dl.saveAs(file);
 const exp = JSON.parse(fs.readFileSync(file, 'utf8'));
-check(exp.app === 'qt-gesture-rpg' && exp.save?.v === 4 && /gesture-quest-save-\d{8}-\d{4}\.json/.test(dl.suggestedFilename()), `export file ok (${dl.suggestedFilename()})`);
+check(exp.app === 'qt-gesture-rpg' && exp.save?.v === 5 && /gesture-quest-save-\d{8}-\d{4}\.json/.test(dl.suggestedFilename()), `export file ok (${dl.suggestedFilename()})`);
 const imp = (name, obj) => { const p = `${out}/${name}`; fs.writeFileSync(p, typeof obj === 'string' ? obj : JSON.stringify(obj)); return p; };
 const tryImport = async (path) => {
   await g(() => { document.getElementById('saveMsg').textContent = ''; });

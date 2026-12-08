@@ -16,6 +16,7 @@ import { CLASSES, SKILLS, MAX_LEVEL, ADVANCES, MONSTERS, type ClassId } from './
 import { MAPS, type MapId } from '../world/maps';
 import { QUESTS } from './quests';
 import { PETS } from './pets';
+import { SLOT_IDS, STAT_NAME, PCT_STATS, MAX_ILVL, MAX_PLUS, BAG_SIZE, statBound, type Item, type Slot, type StatKey } from './gear';
 
 export const EXPORT_APP = 'qt-gesture-rpg';
 export const EXPORT_FORMAT = 1;
@@ -99,7 +100,12 @@ export function sanitizeSave(s: SaveData, warn: string[]): SaveData | null {
     const level = int(rec.level, 1, MAX_LEVEL, 1);
     const adv = typeof rec.advance === 'string' && ADV_IDS.has(rec.advance) && ADVANCES.find(a => a.id === rec.advance)!.cls === cls ? rec.advance : undefined;
     if (rec.advance !== undefined && !adv) warn.push('略過無效的轉職資料');
-    classes[cls] = { level, xp: int(rec.xp, 0, 1e9, 0), learned, equipped, kills: int(rec.kills, 0, 1e9, 0), ...(adv ? { advance: adv } : {}) };
+    const gear: Partial<Record<Slot, Item>> = {};
+    for (const [slot, it] of Object.entries(isObj(rec.gear) ? rec.gear : {})) {
+      const clean = sanitizeItem(it, cls);
+      if (clean && clean.slot === slot) gear[clean.slot] = clean; else warn.push('略過一件無效的已穿戴裝備');
+    }
+    classes[cls] = { level, xp: int(rec.xp, 0, 1e9, 0), learned, equipped, kills: int(rec.kills, 0, 1e9, 0), ...(adv ? { advance: adv } : {}), gear };
   }
   const ids = Object.keys(classes) as ClassId[];
   if (!ids.length) return null;
@@ -125,10 +131,45 @@ export function sanitizeSave(s: SaveData, warn: string[]): SaveData | null {
 
   return {
     v: SAVE_VERSION, savedAt: int(s.savedAt, 0, 8.64e15, Date.now()), active, classes,
-    shared: { potions: int(s.shared?.potions, 0, 999, 3), pets: { owned, active: petActive, eggs } },
+    shared: { potions: int(s.shared?.potions, 0, 999, 3), pets: { owned, active: petActive, eggs }, bag: sanitizeBag(s.shared?.bag, warn), stones: int(s.shared?.stones, 0, 1e6, 0) },
     world, quests: { active: active_, done, tracked },
     bossKills: (Array.isArray(s.bossKills) ? s.bossKills : []).filter((b): b is string => typeof b === 'string' && BOSS_IDS.has(b)),
   };
+}
+
+const STAT_KEYS = new Set(Object.keys(STAT_NAME));
+const clampStat = (k: StatKey, v: number, L: number, r: number) => { const c = Math.min(v, statBound(k, L, r)); return PCT_STATS.has(k) ? +c.toFixed(3) : Math.floor(c); };
+/**
+ * Validate one item from an imported file: known slot/class, item level 1..100, rarity 0..5, +0..+10, every stat line
+ * a known stat clamped to what that item level + rarity can actually roll. Names are re-derived from text length only
+ * (they're rendered escaped anyway). @return a clean Item or null
+ */
+export function sanitizeItem(x: unknown, wearer?: ClassId): Item | null {
+  if (!isObj(x)) return null;
+  if (typeof x.slot !== 'string' || !SLOT_IDS.includes(x.slot as Slot)) return null;
+  const slot = x.slot as Slot;
+  const cls = typeof x.cls === 'string' && Object.hasOwn(CLASSES, x.cls) ? x.cls as ClassId : undefined;
+  if (slot === 'weapon' && !cls) return null;
+  if (wearer && cls && cls !== wearer) return null;
+  const ilvl = int(x.ilvl, 1, MAX_ILVL, 1), rarity = int(x.rarity, 0, 5, 0);
+  const line = (k: unknown, v: unknown): [StatKey, number] | null =>
+    typeof k === 'string' && STAT_KEYS.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0 ? [k as StatKey, clampStat(k as StatKey, v, ilvl, rarity)] : null;
+  const base: Partial<Record<StatKey, number>> = {};
+  for (const [k, v] of Object.entries(isObj(x.base) ? x.base : {})) { const l = line(k, v); if (l) base[l[0]] = l[1]; }
+  const affixes = (Array.isArray(x.affixes) ? x.affixes : []).slice(0, 5).map(a => (Array.isArray(a) ? line(a[0], a[1]) : null)).filter((a): a is [StatKey, number] => !!a);
+  const name = typeof x.name === 'string' && x.name.length <= 24 ? x.name : '神秘的裝備';
+  const uid = typeof x.uid === 'string' && /^[a-z0-9]{1,40}$/i.test(x.uid) ? x.uid : `imp${Math.random().toString(36).slice(2, 12)}`;
+  return { uid, slot, cls, name, ilvl, rarity, plus: int(x.plus, 0, MAX_PLUS, 0), base, affixes };
+}
+
+function sanitizeBag(raw: unknown, warn: string[]): Item[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  const out = arr.map(x => sanitizeItem(x)).filter((x): x is Item => !!x);
+  if (out.length < arr.length) warn.push(`略過 ${arr.length - out.length} 件無效的背包裝備`);
+  if (out.length > BAG_SIZE) { warn.push(`背包超過 ${BAG_SIZE} 格，多出的裝備被略過`); out.length = BAG_SIZE; }
+  const seen = new Set<string>();
+  for (const it of out) { if (seen.has(it.uid)) it.uid += Math.random().toString(36).slice(2, 6); seen.add(it.uid); }
+  return out;
 }
 
 /** One-line human summary for the confirmation dialog. Only table names + numbers → safe for innerHTML. */
@@ -136,8 +177,9 @@ export function summarize(s: SaveData) {
   const cls = (Object.keys(s.classes) as ClassId[]).map(c => `${CLASSES[c].name} Lv.${s.classes[c]!.level}`).join('、');
   const main = s.quests.done.filter(q => q.startsWith('main')).length;
   const pets = Object.keys(s.shared.pets.owned).length;
+  const gear = s.shared.bag.length + Object.values(s.classes).reduce((a, c) => a + Object.keys(c?.gear ?? {}).length, 0);
   const when = new Date(s.savedAt).toLocaleString('zh-TW', { hour12: false });
-  return { cls, main, pets, map: MAPS[s.world.map].name, when };
+  return { cls, main, pets, gear, map: MAPS[s.world.map].name, when };
 }
 
 /** Trigger a browser download of the save. DOM-only helper. */

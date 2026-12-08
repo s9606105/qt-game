@@ -8,7 +8,7 @@
  * Use case: Pause menu → ⚙️, F2 in game (opens the gesture tab), title screen (⚙️ / 💾 匯入存檔).
  */
 import type { Game } from '../game/Game';
-import { localStore } from '../game/Save';
+import { localStore, SAVE_VERSION } from '../game/Save';
 import { parseImport, summarize, downloadSave, MAX_IMPORT_BYTES } from '../game/SaveIO';
 import { TUNING, SIGNS, RANGES, saveTuning, resetTuning, type TunedSign } from '../input/tuning';
 import { PRESETS, type QualityMode } from '../core/quality';
@@ -207,7 +207,7 @@ export class SettingsPanel {
     const row = (t: string, s: ReturnType<typeof summarize> | null) => s
       ? `<tr><th>${t}</th><td>${s.cls}</td><td>${s.main} 章</td><td>${s.pets}</td><td>${s.map}</td><td><small>${s.when}</small></td></tr>`
       : `<tr><th>${t}</th><td colspan="5">（沒有存檔）</td></tr>`;
-    $('impBody').innerHTML = `<p>檔案：<b>${esc(f.name.slice(0, 80))}</b>（存檔版本 v${r.fromVersion}${r.fromVersion < 4 ? '，會自動升級' : ''}）</p>
+    $('impBody').innerHTML = `<p>檔案：<b>${esc(f.name.slice(0, 80))}</b>（存檔版本 v${r.fromVersion}${r.fromVersion < SAVE_VERSION ? '，會自動升級' : ''}）</p>
       <table class="impTable"><tr><th></th><th>職業</th><th>主線</th><th>寵物</th><th>位置</th><th>存檔時間</th></tr>${row('目前', cur ? summarize(cur) : null)}${row('匯入', summarize(r.save))}</table>
       ${r.warnings.length ? `<p class="warn">⚠️ ${[...new Set(r.warnings)].map(esc).join('、')}</p>` : ''}
       <p><b>匯入後目前的存檔會被取代，無法復原。</b>${cur ? '建議先按「匯出存檔」備份。' : ''}</p>`;

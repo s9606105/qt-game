@@ -4,6 +4,7 @@
  * Use case: Spawned by Game around the player; Game owns damage resolution via the MonsterHost interface.
  */
 import * as THREE from 'three';
+import { gearScale } from './scaling';
 import { toon, cloneToon } from '../render/toon';
 import { instantiate, Animator } from '../core/assets';
 import type { MonsterDef } from './data';
@@ -21,9 +22,11 @@ export interface MonsterHost {
   playerSpot(spread: number): THREE.Vector3;
   puff(at: THREE.Vector3, color: string): void;
   shake(a: number): void;
+  /** Boss 小招/大招: shows the warning + zones and resolves the hit. @return seconds the boss should hold its cast pose */
+  bossUlt(m: Monster, kind: 'small' | 'big'): number;
 }
 
-type State = 'idle' | 'wander' | 'chase' | 'windup' | 'dead' | 'spawn';
+type State = 'idle' | 'wander' | 'chase' | 'windup' | 'cast' | 'dead' | 'spawn';
 
 const slimeBodyGeo = new THREE.SphereGeometry(1, 32, 24);
 const eyeGeo = new THREE.SphereGeometry(0.13, 16, 12);
@@ -81,6 +84,9 @@ export class Monster {
   home: THREE.Vector3;
   phase = 0;           // boss phase counter
   private bossSpecialT = 6;
+  /** Boss ultimates: 小招 on a timer, 大招 at 70 % / 35 % HP and on a longer timer. */
+  private ultSmallT = 11; private ultBigT = 38; private ultMarks = [0.7, 0.35];
+  castUntil = 0;
   id = Math.random().toString(36).slice(2);
   lastHitBy = 0;
   /** Estimated ground velocity (m/s), used for projectile lead. */
@@ -91,8 +97,10 @@ export class Monster {
   constructor(public def: MonsterDef, pos: THREE.Vector3, levelBonus = 0) {
     this.level = def.level + levelBonus;
     const k = 1 + levelBonus * 0.18;
-    this.maxHp = this.hp = Math.round(def.hp * k);
-    this.atk = Math.round(def.atk * k);
+    // Equipment compensation (scaling.ts): the training dummy and non-combat data stay untouched.
+    const g = def.xp > 0 ? gearScale(this.level) : null;
+    this.maxHp = this.hp = Math.round(def.hp * k * (g?.hp ?? 1));
+    this.atk = Math.round((g ? g.atk(def.atk) : def.atk) * k);
     this.root.position.copy(pos);
     this.home = pos.clone();
     this.root.scale.setScalar(0.01);
@@ -232,9 +240,22 @@ export class Monster {
         }
       }
       if (this.def.boss) {
-        this.bossSpecialT -= dt;
-        if (this.bossSpecialT <= 0 && dist < 22) { this.bossSpecial(host); this.bossSpecialT = this.hp < this.maxHp * 0.5 ? 6 : 9; }
+        const low = this.hp < this.maxHp * 0.5;
+        this.bossSpecialT -= dt; this.ultSmallT -= dt; this.ultBigT -= dt;
+        const mark = this.ultMarks.length && this.hp < this.maxHp * this.ultMarks[0];
+        // Ultimates take priority over ordinary specials; at most one thing is cast at a time.
+        if (dist < 24 && (mark || this.ultBigT <= 0)) {
+          if (mark) this.ultMarks.shift();
+          this.ultBigT = low ? 28 : 38;
+          this.cast(host, 'big', now);
+        } else if (dist < 24 && this.ultSmallT <= 0) {
+          this.ultSmallT = low ? 9 : 13;
+          this.cast(host, 'small', now);
+        } else if (this.bossSpecialT <= 0 && dist < 22) { this.bossSpecial(host); this.bossSpecialT = low ? 6 : 9; }
       }
+    } else if (this.state === 'cast') {
+      this.faceTo(toP, dt * 0.3);
+      if (now >= this.castUntil && !this.dash) this.setState('chase');
     } else if (this.state === 'windup') {
       if (this.stateT > (this.def.boss ? 1.4 : 0.9) && !this.dash) this.setState('chase');
     }
@@ -346,6 +367,18 @@ export class Monster {
     this.dash = { from: this.pos.clone(), to: to.clone(), start: this.lastNow + hold, T };
     host.telegraphHit(this, to.clone(), this.def.boss ? 4 : 2 + this.def.scale * 0.6, hold + T, Math.round(this.atk * 1.15), this.def.boss ? 7 : 4.5);
     this.anim?.once('2H_Melee_Attack_Stab', 1);
+  }
+
+  /** Hold still and cast an ultimate; ordinary specials are pushed back so nothing overlaps the warning. */
+  private cast(host: MonsterHost, kind: 'small' | 'big', now: number) {
+    const hold = host.bossUlt(this, kind);
+    if (hold <= 0) return;
+    this.setState('cast');
+    this.castUntil = now + hold;
+    this.bossSpecialT = Math.max(this.bossSpecialT, hold + 2.5);
+    this.ultSmallT = Math.max(this.ultSmallT, hold + 4);
+    this.attackT = Math.max(this.attackT, now + hold + 0.6);
+    if (this.anim) this.anim.once(this.def.ranged ? 'Spellcast_Shoot' : '2H_Melee_Attack_Spinning', 0.6);
   }
 
   private bossSpecial(host: MonsterHost) {

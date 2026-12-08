@@ -4,6 +4,7 @@
  * Use case: Owned by Game; Game.snapshot() serialises it through Save.ts.
  */
 import * as THREE from 'three';
+import { gearStats, type Item, type Slot } from './gear';
 import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, type AdvanceDef, skillById, weightOf, SLOT_BINDINGS, advanceById } from './data';
 import { instantiate, Animator } from '../core/assets';
 
@@ -34,6 +35,10 @@ export class Player {
   kills = 0;
   /** Class advancement (轉職) branch id, or null before Lv.30 / the trial. */
   advance: string | null = null;
+  /** Worn equipment (this class only) and its cached stat totals. */
+  gear: Partial<Record<Slot, Item>> = {};
+  gs = gearStats({});
+  refreshGear() { this.gs = gearStats(this.gear); this.hp = Math.min(this.hp, this.maxHp); this.mp = Math.min(this.mp, this.maxMp); }
 
   constructor(public cls: ClassId) {
     this.def = CLASSES[cls];
@@ -77,19 +82,20 @@ export class Player {
   get className() { return this.adv?.name ?? this.def.name; }
   get classColor() { return this.adv?.color ?? this.def.color; }
   private m(k: 'hp' | 'mp' | 'atk' | 'def' | 'speed') { return 1 + (this.adv?.mult[k] ?? 0); }
-  get crit() { return 0.12 + (this.adv?.crit ?? 0); }
-  get lifesteal() { return this.adv?.lifesteal ?? 0; }
+  get crit() { return 0.12 + (this.adv?.crit ?? 0) + this.gs.crit; }
+  get lifesteal() { return (this.adv?.lifesteal ?? 0) + this.gs.lifesteal; }
   /** Effective cooldown of a skill after the branch's cooldown reduction. */
-  cdOf(s: SkillDef) { return s.cd * (1 - (this.adv?.cdr ?? 0)); }
+  cdOf(s: SkillDef) { return s.cd * (1 - Math.min(0.45, (this.adv?.cdr ?? 0) + this.gs.cdr)); }
   /** Skills this hero can ever have: own class, minus other branches' advancement skills. */
   get skillPool() { return skillsOf(this.cls).filter(s => !s.branch || s.branch === this.advance); }
-  get maxHp() { return Math.round((this.def.base.hp + this.def.grow.hp * (this.level - 1)) * this.m('hp')); }
-  get maxMp() { return Math.round((this.def.base.mp + this.def.grow.mp * (this.level - 1)) * this.m('mp')); }
+  // Gear adds flat stats before the 轉職 multipliers (so an advanced class gets the same % out of its gear).
+  get maxHp() { return Math.round((this.def.base.hp + this.def.grow.hp * (this.level - 1) + this.gs.hp) * this.m('hp')); }
+  get maxMp() { return Math.round((this.def.base.mp + this.def.grow.mp * (this.level - 1) + this.gs.mp) * this.m('mp')); }
   get xpNext() { return xpToNext(this.level); }
   buffSum(k: 'atk' | 'def' | 'speed', now: number) { return this.buffs.filter(b => b.until > now).reduce((a, b) => a + (b[k] ?? 0), 0); }
-  atk(now: number) { return (this.def.base.atk + this.def.grow.atk * (this.level - 1)) * this.m('atk') * (1 + this.buffSum('atk', now)); }
-  defense() { return (this.def.base.def + this.def.grow.def * (this.level - 1)) * this.m('def'); }
-  speed(now: number) { return this.def.base.speed * this.m('speed') * (1 + this.buffSum('speed', now)); }
+  atk(now: number) { return (this.def.base.atk + this.def.grow.atk * (this.level - 1) + this.gs.atk) * this.m('atk') * (1 + this.buffSum('atk', now)); }
+  defense() { return (this.def.base.def + this.def.grow.def * (this.level - 1) + this.gs.def) * this.m('def'); }
+  speed(now: number) { return this.def.base.speed * this.m('speed') * (1 + this.buffSum('speed', now) + this.gs.speed); }
   equippedSkills(): (SkillDef | null)[] { return this.equipped.map(id => (id ? skillById(id) : null)); }
 
   /** @return number of levels gained. Time: O(levels gained) */
@@ -135,7 +141,7 @@ export class Player {
   }
 
   /** This class's own progress (potions are shared, see Game.snapshot). */
-  toRecord(): ClassRecord { return { level: this.level, xp: this.xp, learned: { ...this.learned }, equipped: [...this.equipped], kills: this.kills, ...(this.advance ? { advance: this.advance } : {}) }; }
+  toRecord(): ClassRecord { return { level: this.level, xp: this.xp, learned: { ...this.learned }, equipped: [...this.equipped], kills: this.kills, ...(this.advance ? { advance: this.advance } : {}), gear: structuredClone(this.gear) }; }
 
   /**
    * Take (or change) an advancement branch: drop the other branch's skills, learn this branch's two skills and
@@ -169,6 +175,8 @@ export class Player {
     // skills stored while playing another class fill any empty fitting slot
     for (const id of Object.keys(this.learned)) if (!this.equipped.includes(id)) this.autoEquip(id);
     this.kills = d.kills ?? 0;
+    this.gear = structuredClone(d.gear ?? {});
+    this.gs = gearStats(this.gear);
     this.hp = this.maxHp; this.mp = this.maxMp;
     this.refreshAura();
   }

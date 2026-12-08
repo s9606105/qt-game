@@ -291,6 +291,20 @@ export class HUD {
     if (st.fired) { this.toast(`<b>${GESTURE_ZH[st.fired] ?? st.fired}</b>`, 'gesture'); st.fired = ''; }
   }
 
+  private ultTimer = 0;
+  /**
+   * Boss-ultimate warning: big banner with the move name, a how-to-survive hint and a countdown bar;
+   * 大招 also pulses the screen edges red. Shown for exactly the warning time.
+   */
+  ultWarn(kind: 'small' | 'big', title: string, hint: string, secs: number, note = '') {
+    const el = $('#ultWarn');
+    el.innerHTML = `<div class="uk">${kind === 'big' ? '⚠ 大招' : '⚠ 小招'}</div><div class="ut">${title}</div><div class="uh">${hint}</div>${note ? `<div class="un">${note}</div>` : ''}<div class="ub"><div style="animation-duration:${secs}s"></div></div>`;
+    el.className = `show ${kind}`;
+    document.body.classList.toggle('ultBig', kind === 'big');
+    clearTimeout(this.ultTimer);
+    this.ultTimer = window.setTimeout(() => { el.className = ''; document.body.classList.remove('ultBig'); }, secs * 1000 + 250);
+  }
+
   /** Skill book: learned skills (click to pick) and 4 slots (click to equip). */
   openSkillBook(all: SkillDef[], learned: Record<string, number>, equipped: (string | null)[]) {
     const p = $('#skillbook');
