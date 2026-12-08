@@ -29,6 +29,7 @@ import { AutoQuality, PRESETS } from '../core/quality';
 import { rollItem, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
 import { BOSS_ULTS, ultScale, ultDuration, type Zone, type UltDef } from './bossUlts';
 import type { Tutorial } from './Tutorial';
+import { planDungeon, runsLeft, today, clock, emptyDungeon, DUNGEON_TIME, DUNGEON_MIN_LEVEL, DUNGEON_RUNS_PER_DAY, type DungeonPlan, type DungeonState } from './dungeon';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
 interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion' | 'egg' | 'gear'; skillId?: string; petId?: string; item?: Item; t: number; }
@@ -83,6 +84,11 @@ export class Game implements MonsterHost, PetHost {
   private spawnT = 0;
   bossAlive = new Map<string, Monster>();
   bossRespawn: Record<string, number> = {};
+  /** 試煉之塔: daily chest counter (saved) and the run in progress (not saved — leaving or reloading ends it). */
+  dungeon: DungeonState = emptyDungeon();
+  run: { plan: DungeonPlan; wave: number; endsAt: number; startedAt: number; mobs: Monster[]; nextAt: number; done: boolean; clockT: number } | null = null;
+  /** Auto-salvage on pickup: -1 off, otherwise the highest rarity index that is turned into 強化石 straight away. */
+  autoSalvage = -1;
   bossKills = new Set<string>();
   map: MapDef = MAPS.village;
   npcs: NPC[] = [];
@@ -158,9 +164,10 @@ export class Game implements MonsterHost, PetHost {
       this.player.potions = save.shared.potions;
       this.pets = structuredClone(save.shared.pets);
       this.bag = structuredClone(save.shared.bag ?? []); this.stones = save.shared.stones ?? 0;
+      this.dungeon = { ...emptyDungeon(), ...(save.shared.dungeon ?? {}) }; this.autoSalvage = save.shared.autoSalvage ?? -1;
       this.quests.load(save.quests);
       this.bossKills = new Set(save.bossKills ?? []);
-    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; this.bag = []; this.stones = 0; }
+    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; this.bag = []; this.stones = 0; this.dungeon = emptyDungeon(); this.autoSalvage = -1; }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
@@ -186,8 +193,9 @@ export class Game implements MonsterHost, PetHost {
       v: 5, savedAt: Date.now(),
       active: p.cls,
       classes: { ...this.classRecords, [p.cls]: p.toRecord() },
-      shared: { potions: p.potions, pets: structuredClone(this.pets), bag: structuredClone(this.bag), stones: this.stones },
-      world: { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
+      shared: { potions: p.potions, pets: structuredClone(this.pets), bag: structuredClone(this.bag), stones: this.stones, dungeon: { ...this.dungeon }, autoSalvage: this.autoSalvage },
+      // an instance can't be resumed (the run isn't saved) → a save made inside it continues in the village
+      world: this.map.instance ? { map: 'village', x: MAPS.village.start[0], z: MAPS.village.start[1] } : { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
       quests: this.quests.state,
       bossKills: [...this.bossKills],
     };
@@ -255,6 +263,7 @@ export class Game implements MonsterHost, PetHost {
     this.projectiles = [];
     this.later = []; this.buffer = null; this.knockV.set(0, 0, 0);
     this.hud.ultClear(); this.ultDebug = null;
+    if (this.run && id !== 'tower') { if (!this.run.done) this.hud.toast('離開了試煉之塔，這次挑戰結束'); this.run = null; }
     for (const n of this.npcs) n.dispose(this.world.scene);
     this.npcs = []; this.closeDialog(); this.dismissed.clear();
     if (this.world.def !== def) this.world.load(def);
@@ -373,6 +382,7 @@ export class Game implements MonsterHost, PetHost {
     this.updateLoot(dt);
     for (let i = this.later.length - 1; i >= 0; i--) if (this.later[i].at <= this.now) { const l = this.later[i]; this.later.splice(i, 1); l.fn(); }
     this.spawnTick(dt);
+    this.dungeonTick();
     this.updateCamera(dt);
     this.updateHud();
     this.saveT += dt;
@@ -862,6 +872,13 @@ export class Game implements MonsterHost, PetHost {
   }
 
   private pickGear(it: Item): boolean {
+    // auto-salvage: low rarities become 強化石 on the spot (gesture players can't sort a 40-slot bag mid-fight)
+    if (it.rarity <= this.autoSalvage) {
+      const n = stonesFrom(it); this.stones += n;
+      this.hud.toast(`<span style="color:${RARITIES[it.rarity].color};font-weight:800">【${RARITIES[it.rarity].name}】${it.name}</span> 自動分解 → 💎${n}`);
+      this.onGearChange?.();
+      return true;
+    }
     if (this.bag.length >= BAG_SIZE) return false;
     this.bag.push(it);
     const r = RARITIES[it.rarity];
@@ -1131,6 +1148,7 @@ export class Game implements MonsterHost, PetHost {
 
   private respawn() {
     const p = this.player;
+    if (this.run && !this.run.done) { this.run = null; p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp; p.anim.unlock(); p.anim.loop(p.def.idle, 0.01); this.hud.death(false); this.hud.banner('試煉失敗…', '回到櫻花村。準備好再來找諾娃挑戰！'); this.enterMap('village', MAPS.village.start); return; }
     p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp;
     p.anim.unlock(); p.anim.loop(p.def.idle, 0.01);
     p.pos.set(this.arrival[0], heightAt(this.arrival[0], this.arrival[1]), this.arrival[1]);
@@ -1147,7 +1165,8 @@ export class Game implements MonsterHost, PetHost {
     p.kills++;
     this.gainXp(xp);
     this.questToasts(this.quests.onEvent({ type: 'kill', monster: m.def.id, map: this.map.id }));
-    if (m.def.boss) this.questToasts(this.quests.onEvent({ type: 'boss', boss: m.def.id }));
+    // a boss beaten in the tower doesn't count for the story (its quest wants you in that boss's own map)
+    if (m.def.boss && !this.map.instance) this.questToasts(this.quests.onEvent({ type: 'boss', boss: m.def.id }));
     // pet eggs: guaranteed on a boss's first defeat, very rare from its family otherwise; never a pet you already have
     const egg = petForMonster(m.def.id);
     const firstBoss = m.def.boss && !this.bossKills.has(m.def.id);
@@ -1157,6 +1176,7 @@ export class Game implements MonsterHost, PetHost {
       this.bossKills.add(m.def.id);
       this.bossAlive.delete(m.def.id);
       this.bossRespawn[m.def.id] = this.now + 180;
+      this.hud.ultClear();   // its pending 小招/大招 can no longer land (ultLand checks m.alive) — drop the warning too
       this.hud.banner('BOSS 擊破！', `${m.def.name} 已被打倒`);
       p.potions += 3;
     }
@@ -1268,6 +1288,7 @@ export class Game implements MonsterHost, PetHost {
       return;
     }
     if (n.def.id === 'petkeeper' && !offer) { this.renderPetHouse(); return; }
+    if (n.def.id === 'tower' && !offer) { this.renderTower(); return; }
     if (offer) {
       if (!q.levelOk(offer)) { show(`（${offer.title}）<div class="obj">需要 Lv.${offer.minLevel} 才能接這個任務。</div>`, [bye], offer); return; }
       const lines = offer.offer;
@@ -1359,6 +1380,96 @@ export class Game implements MonsterHost, PetHost {
     });
   }
   private closeDialog() { this.dlgActions = []; this.hud.dialog(null); }
+
+  // ───────────────────────── 試煉之塔 (dungeon) ─────────────────────────
+  private renderTower() {
+    const p = this.player, left = runsLeft(this.dungeon);
+    const name = '諾娃', title = '試煉之塔';
+    if (p.level < DUNGEON_MIN_LEVEL) {
+      this.dlgActions = [() => this.dismiss()];
+      this.hud.dialog({ name, title, html: `試煉之塔會配合你的等級出現怪物和 Boss。<div class="obj">需要 Lv.${DUNGEON_MIN_LEVEL} 才能挑戰（目前 Lv.${p.level}）。</div>`, opts: ['再見'] });
+      return;
+    }
+    const plan = planDungeon(p.level);
+    const best = this.dungeon.best != null ? `・最佳紀錄 ${clock(this.dungeon.best)}` : '';
+    this.dlgActions = [() => { this.dismiss(); this.startDungeon(); }, () => this.dismiss()];
+    this.hud.dialog({
+      name, title,
+      html: `塔會配合你的等級：4 波怪物，最後是 Boss（小招、大招都會用）。限時 ${clock(DUNGEON_TIME)}，倒下就失敗。`
+        + `<div class="obj">這次的試煉：<b>${plan.source.name}</b> 的怪物＋<b>${monsterById(plan.boss.id).name}</b></div>`
+        + `<div class="obj">🎁 寶箱：裝備 ×${plan.reward.gear}（${RARITIES[plan.reward.minRarity].name}以上）、💎${plan.reward.stones}、藥水 ×${plan.reward.potions}、EXP ${plan.reward.xp}</div>`
+        + `<div class="obj">今天還能開 <b>${left} / ${DUNGEON_RUNS_PER_DAY}</b> 個寶箱${left ? '' : '（之後挑戰只拿打怪經驗）'}${best}</div>`,
+      opts: ['進入試煉之塔', '下次再說'],
+    });
+  }
+
+  /** Enter the tower with a fresh plan for the current level. Time: O(plan) + map load */
+  async startDungeon() {
+    const plan = planDungeon(this.player.level);
+    await this.enterMap('tower', MAPS.tower.start);
+    this.run = { plan, wave: -1, endsAt: this.now + DUNGEON_TIME + 3, startedAt: this.now + 3, mobs: [], nextAt: this.now + 3, done: false, clockT: 0 };
+    this.player.hp = this.player.maxHp; this.player.mp = this.player.maxMp;
+    this.hud.banner('⚔️ 試煉開始！', `${plan.source.name}的怪物 ×4 波 → ${monsterById(plan.boss.id).name}・限時 ${clock(DUNGEON_TIME)}`);
+  }
+
+  /** Waves → boss → chest. Runs every frame while in the tower. Time: O(wave size) */
+  private dungeonTick() {
+    const r = this.run;
+    if (!r || this.map.id !== 'tower') return;
+    const p = this.player;
+    if (this.now > r.clockT) {
+      r.clockT = this.now + 0.5;
+      const total = r.plan.waves.length + 1, shown = Math.max(1, Math.min(total, r.wave + 1));
+      this.hud.setMapName('試煉之塔', r.done ? '通關！' : `第 ${shown}/${total} 波${shown === total ? '（Boss）' : ''}・剩 ${clock(r.endsAt - this.now)}`);
+    }
+    if (r.done || p.dead) return;
+    if (this.now > r.endsAt) {
+      this.run = null;
+      this.hud.banner('⏰ 時間到…', '試煉失敗，回到櫻花村');
+      this.enterMap('village', MAPS.village.start);
+      return;
+    }
+    r.mobs = r.mobs.filter(m => m.alive && !m.removed);
+    if (r.mobs.length || this.now < r.nextAt) return;
+    if (r.wave >= r.plan.waves.length) { this.finishDungeon(); return; }   // the boss is down
+    r.wave++;
+    const spawn = (id: string, bonus: number, a: number, d: number) => this.spawnMonster(id, new THREE.Vector3(p.pos.x + Math.cos(a) * d, 0, p.pos.z + Math.sin(a) * d), bonus).then(m => { r.mobs.push(m); return m; });
+    if (r.wave < r.plan.waves.length) {
+      const wave = r.plan.waves[r.wave];
+      wave.forEach((e, i) => spawn(e.id, e.bonus, (i / wave.length) * Math.PI * 2 + Math.random() * 0.5, 7 + Math.random() * 3));
+      this.hud.banner(`第 ${r.wave + 1} 波`, `${wave.length} 隻怪物`);
+    } else {
+      const b = r.plan.boss;
+      spawn(b.id, b.bonus, Math.atan2(-p.pos.z, -p.pos.x), Math.min(14, Math.hypot(p.pos.x, p.pos.z) + 2));
+      this.hud.banner(`👑 ${monsterById(b.id).name}`, '小招 60%、大招 90%：看警告欄怎麼躲！');
+    }
+    // r.mobs is filled asynchronously; hold the wave check until the models have loaded
+    r.nextAt = this.now + 2.5;
+  }
+
+  private finishDungeon() {
+    const r = this.run!, p = this.player, rw = r.plan.reward;
+    r.done = true;
+    const secs = Math.round(this.now - r.startedAt);
+    const record = this.dungeon.best == null || secs < this.dungeon.best;
+    if (record) this.dungeon.best = secs;
+    const day = today();
+    if (this.dungeon.day !== day) { this.dungeon.day = day; this.dungeon.runs = 0; }
+    if (this.dungeon.runs < DUNGEON_RUNS_PER_DAY) {
+      this.dungeon.runs++;
+      const others = (Object.keys(CLASSES) as ClassId[]).filter(c => c !== p.cls);
+      for (let i = 0; i < rw.gear; i++) {
+        const a = (i / rw.gear) * Math.PI * 2;
+        this.dropLoot(p.pos.clone().add(new THREE.Vector3(Math.cos(a) * 2.2, 0, Math.sin(a) * 2.2)), 'gear', undefined, undefined, rollItem(rw.ilvl, p.cls, rw.minRarity, Math.random, undefined, others));
+      }
+      this.stones += rw.stones; p.potions += rw.potions;
+      this.gainXp(rw.xp);
+      this.hud.banner(`🏆 試煉通關！${clock(secs)}${record ? '（新紀錄）' : ''}`, `寶箱：裝備 ×${rw.gear}、💎${rw.stones}、藥水 ×${rw.potions}、EXP ${rw.xp}・今天還剩 ${runsLeft(this.dungeon)} 次`);
+    } else this.hud.banner(`🏆 試煉通關！${clock(secs)}${record ? '（新紀錄）' : ''}`, '今天的寶箱已經開完了，明天再來！');
+    this.vfx.pillar(p.pos, '#ffe27a', 16, 2);
+    this.save();
+    this.onGearChange?.();
+  }
 
   // ───────────────────────── pets ─────────────────────────
   /** Swap the following pet (null = none). Stores the old pet's level/XP first. Time: O(model build) */
