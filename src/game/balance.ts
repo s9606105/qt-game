@@ -11,18 +11,22 @@
  *   bonus       = +1 level on 30 % of spawns (Game spawner)
  *   map at L    = among maps the hero may enter (minLevel ≤ L), the one with the best XP per hit, ignoring maps
  *                 whose average monster is > L + 4 (too dangerous)
- *   hits/kill   = monster HP ÷ average class ATK at L      (one basic hit ≈ 1× ATK)
- *   hits to die = mage HP at L ÷ (monster ATK − 0.6 × mage DEF)  — the squishiest class is the worst case
+ *   hits/kill   = monster HP (gear-compensated) ÷ (average class ATK + typical gear ATK) at L
+ *   hits to die = (mage HP + gear HP) ÷ (monster ATK − 0.6 × (mage DEF + gear DEF))  — squishiest class, typical gear
  */
 import { CLASSES, MONSTERS, MAX_LEVEL, xpToNext, monsterById, type MonsterDef } from './data';
 import { MAPS, type MapDef } from '../world/maps';
 import { QUESTS } from './quests';
+import { RARITIES, maxRarityAt, expectedGear } from './gear';
+import { gearScale } from './scaling';
 
 export interface Row {
   level: number; need: number; total: number;
   map: string; mapId: string; monLv: string;
-  xpPerKill: number; kills: number; hitsPerKill: number; hitsToDie: number;
+  xpPerKill: number; kills: number; hitsPerKill: number; hitsToDie: number; bareHits: number; bareDie: number;
   quest: string;
+  /** best equipment rarity that can drop on this level's farming map */
+  gear: string;
   notes: string[];
 }
 export interface Issue { level: 'error' | 'warn'; where: string; msg: string; }
@@ -55,19 +59,24 @@ function poolOf(map: MapDef) {
  * @return per-kill XP, hits per kill, hits to die, average monster level. Time: O(pool)
  */
 function fight(map: MapDef, L: number) {
-  let xp = 0, hp = 0, lv = 0, die = Infinity;
+  let xp = 0, hp = 0, lv = 0, die = Infinity, bare = Infinity;
+  const g = expectedGear(L);
   for (const { def, weight } of poolOf(map)) {
     for (const [bonus, p] of [[0, 1 - BONUS_P], [1, BONUS_P]] as const) {
       const mlv = def.level + bonus;
       xp += weight * p * def.xp * (1 + bonus * BONUS_XP) * (mlv < L - LOW_LV ? LOW_MUL : 1);
-      hp += weight * p * def.hp * (1 + bonus * BONUS_HP) / (1 - (def.armor ?? 0));
+      hp += weight * p * def.hp * (1 + bonus * BONUS_HP) * gearScale(mlv).hp / (1 - (def.armor ?? 0));
       lv += weight * p * mlv;
     }
-    const atk = def.atk * (1 + BONUS_HP);   // worst case: the +1 variant
-    die = Math.min(die, mageHp(L) / Math.max(1, atk - mageDef(L) * 0.6));
+    // Worst case: the +1 variant, compensated for gear exactly as Monster does (scaling.ts).
+    const atk = gearScale(def.level + 1).atk(def.atk) * (1 + BONUS_HP);
+    die = Math.min(die, (mageHp(L) + g.hp) / Math.max(1, atk - (mageDef(L) + g.def) * 0.6));
+    bare = Math.min(bare, mageHp(L) / Math.max(1, atk - mageDef(L) * 0.6));
   }
-  const hits = hp / avgAtk(L);
-  return { xp, hits, die, lv, xpPerHit: xp / hits };
+  // The hero wears the typical set for their level (gear.ts expectedGear).
+  const hits = hp / (avgAtk(L) + g.atk);
+  // bare*: the same fight with no equipment at all — shows what the gear compensation costs a hero who ignores the bag.
+  return { xp, hits, die, lv, xpPerHit: xp / hits, bareHits: hp / avgAtk(L), bareDie: bare };
 }
 
 const FIELD = Object.values(MAPS).filter(m => m.bands.length);
@@ -88,7 +97,8 @@ export function buildTable(): Row[] {
       level: L, need, total,
       map: best.m.name, mapId: best.m.id, monLv: `${Math.min(...pool)}–${Math.max(...pool) + 1}`,
       xpPerKill: Math.round(best.f.xp), kills: need ? need / best.f.xp : 0,
-      hitsPerKill: best.f.hits, hitsToDie: best.f.die, quest, notes: [],
+      hitsPerKill: best.f.hits, hitsToDie: best.f.die, bareHits: best.f.bareHits, bareDie: best.f.bareDie, quest, notes: [],
+      gear: RARITIES[maxRarityAt(Math.max(...pool) + 1)].name,
     });
     total += need;
   }
@@ -153,7 +163,13 @@ export function checkBalance(rows: Row[]): Issue[] {
     if (k > LIMITS.xpOutlier[1]) add('warn', m.name, `EXP／血量 比同等級怪物高 ${Math.round((k - 1) * 100)}%（會變成農怪首選）`);
   }
 
-  // 4) Every non-boss monster must be reachable somewhere, every map monster must exist
+  // 4) Equipment rarities: every rarity that unlocks at or below the level cap must be obtainable somewhere
+  const topMonster = Math.max(...MONSTERS.filter(m => m.xp > 0).map(m => m.level + (m.boss ? 0 : 1)));
+  RARITIES.forEach((r, i) => {
+    if (r.unlock <= MAX_LEVEL && maxRarityAt(topMonster) < i) add('error', `裝備：${r.name}`, `Lv.${r.unlock} 解鎖，但沒有任何怪物達到這個等級`);
+  });
+
+  // 5) Every non-boss monster must be reachable somewhere, every map monster must exist
   const used = new Set(FIELD.flatMap(m => m.bands.flatMap(b => b.pool)));
   for (const m of normal) if (!used.has(m.id) && m.id !== 'dummy') add('warn', m.name, '沒有出現在任何地圖');
   return out;
@@ -169,15 +185,20 @@ export function toMarkdown(rows: Row[], issues: Issue[]) {
 
 - 升級所需 EXP：\`floor(40 × Lv^1.55 + 20)\`，等級上限 ${MAX_LEVEL}
 - 「練功地圖」：該等級能進入、怪物平均不超過自己 ${LIMITS.tooHigh} 級的地圖中，**每一下攻擊拿到最多 EXP** 的那張
-- 「打幾下」：用四個職業的平均攻擊力估算普攻幾下打倒一隻（含魔像護甲、30% 機率的 +1 級怪）
+- 「打幾下」：用四個職業的平均攻擊力（含一般裝備）估算普攻幾下打倒一隻（含魔像護甲、30% 機率的 +1 級怪）
 - 「法師撐幾下」：最脆的職業被該地圖最強一擊打幾下會倒（越小越危險）
 - 怪物比自己低 ${LOW_LV} 級以上 → EXP 只剩 30%
+- 「最高裝備」：該地圖最強的怪物能掉落的最高稀有度（裝備等級 = 怪物等級）
+- 「打幾下」「法師撐幾下」假設英雄穿著該等級的**一般裝備**（物品等級 = Lv−2、該等級常見稀有度、未強化）；怪物的血量與攻擊也照這套裝備加強（scaling.ts），所以穿一般裝備的手感跟加入裝備前一樣
+- 「裸裝 打/撐」：完全不穿裝備時打幾下、撐幾下，用來看不整理背包會吃多少虧；強化過或早拿到高稀有度時會比表格輕鬆
 
 **檢查結果：${errs.length} 個錯誤、${warns.length} 個提醒**
 
 `;
-  const table = ['| Lv | 升級所需 | 累計 EXP | 練功地圖 | 怪物 Lv | EXP/隻 | 需擊殺 | 打幾下 | 法師撐幾下 | 任務 / 備註 |', '|---:|---:|---:|---|---|---:|---:|---:|---:|---|',
-    ...rows.map(r => `| ${r.level} | ${r.need ? n(r.need) : '—'} | ${n(r.total)} | ${r.map} | ${r.monLv} | ${n(r.xpPerKill)} | ${r.need ? Math.round(r.kills) : '—'} | ${r.hitsPerKill.toFixed(1)} | ${r.hitsToDie.toFixed(1)} | ${[r.quest, ...r.notes].filter(Boolean).join('<br>')} |`)].join('\n');
+  const table = ['| Lv | 升級所需 | 累計 EXP | 練功地圖 | 怪物 Lv | EXP/隻 | 需擊殺 | 打幾下 | 法師撐幾下 | 裸裝 打/撐 | 最高裝備 | 任務 / 備註 |', '|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---|---|',
+    ...rows.map(r => `| ${r.level} | ${r.need ? n(r.need) : '—'} | ${n(r.total)} | ${r.map} | ${r.monLv} | ${n(r.xpPerKill)} | ${r.need ? Math.round(r.kills) : '—'} | ${r.hitsPerKill.toFixed(1)} | ${r.hitsToDie.toFixed(1)} | ${r.bareHits.toFixed(1)} / ${r.bareDie.toFixed(1)} | ${r.gear} | ${[r.quest, ...r.notes].filter(Boolean).join('<br>')} |`)].join('\n');
+  const rarity = `\n\n## 裝備稀有度解鎖（以 Lv.100 規劃）\n\n| 稀有度 | 解鎖物品等級 | 額外詞條 | 基礎數值倍率 | 目前（上限 Lv.${MAX_LEVEL}） |\n|---|---:|---:|---:|---|\n` +
+    RARITIES.map(r => `| ${r.name} | ${r.unlock} | ${r.affixes} | ×${r.mult} | ${r.unlock <= MAX_LEVEL ? '會掉落' : '已定義，等級上限提高後才會掉落'} |`).join('\n');
   const list = (t: string, xs: Issue[]) => xs.length ? `\n\n## ${t}\n\n${xs.map(i => `- **${i.where}**：${i.msg}`).join('\n')}` : '';
-  return head + table + list('❌ 錯誤', errs) + list('⚠️ 提醒', warns) + '\n';
+  return head + table + rarity + list('❌ 錯誤', errs) + list('⚠️ 提醒', warns) + '\n';
 }

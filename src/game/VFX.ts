@@ -123,6 +123,30 @@ export class VFX {
     this.add(inner, life, (k) => inner.scale.setScalar(Math.max(0.01, radius * k)));
   }
 
+  /**
+   * Boss-ultimate ground zone: translucent fill that sweeps/fills up over `life`, a bright pulsing edge ("紅線"),
+   * drawn on top of terrain (depthTest off) so slopes or the boss's own body never hide it.
+   * @param fill zone shape in the XZ plane (y = 0) @param edge outline shape @param sweep how the inner fill grows
+   * Time: O(1) per frame
+   */
+  ultZone(fill: THREE.BufferGeometry, edge: THREE.BufferGeometry, pos: THREE.Vector3, rotY: number, life: number, color: THREE.ColorRepresentation, sweep: 'radial' | 'forward' | 'fade', safe = false) {
+    const g = new THREE.Group();
+    g.position.copy(pos).y += 0.25; g.rotation.y = rotY;
+    const mat = (op: number, c = color) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+    const base = new THREE.Mesh(fill, mat(safe ? 0.28 : 0.16)); base.renderOrder = safe ? 8 : 5;
+    const grow = new THREE.Mesh(fill, mat(safe ? 0 : 0.3)); grow.renderOrder = 6;
+    const line = new THREE.Mesh(edge, mat(1, new THREE.Color(color).multiplyScalar(1.6))); line.renderOrder = safe ? 9 : 7;
+    g.add(base, grow, line);
+    this.add(g, life, (k) => {
+      const pulse = 0.55 + 0.45 * Math.sin(k * life * (6 + k * 14));      // speeds up as the hit gets close
+      (line.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.45 * pulse;
+      if (safe) { (base.material as THREE.MeshBasicMaterial).opacity = 0.22 + 0.14 * pulse; return; }
+      if (sweep === 'radial') grow.scale.setScalar(Math.max(0.01, k));
+      else if (sweep === 'forward') grow.scale.set(1, 1, Math.max(0.01, k));
+      (grow.material as THREE.MeshBasicMaterial).opacity = sweep === 'fade' ? 0.45 * k : 0.34;
+    });
+  }
+
   /** Glowing orb mesh (projectile body). Caller owns its lifetime via remove(). */
   orb(color: THREE.ColorRepresentation, size = 0.35) {
     const g = new THREE.Group();

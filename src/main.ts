@@ -11,6 +11,7 @@ import { Vision } from './input/Vision';
 import { loadModel } from './core/assets';
 import { Tutorial } from './game/Tutorial';
 import { SettingsPanel } from './ui/Settings';
+import { Backpack } from './ui/Backpack';
 
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, on = true) => $(id).classList.toggle('hidden', !on);
@@ -20,6 +21,7 @@ let game: Game;
 let picked: ClassId = 'knight';
 let continuing = false;
 let settings: SettingsPanel;
+let backpack: Backpack;
 
 async function boot() {
   try {
@@ -30,6 +32,8 @@ async function boot() {
   }
   (window as any).__game = game;   // test/debug hook (used by the automated play-test)
   settings = new SettingsPanel(game);
+  backpack = new Backpack(game);
+  (window as any).__bag = backpack;
   (window as any).__settings = settings;
   const loop = () => { game.tick(); requestAnimationFrame(loop); };
   loop();
@@ -181,6 +185,7 @@ const pause = (on: boolean) => { if (game.mode !== 'play') return; game.paused =
 $('btnPause').onclick = () => pause(true);
 $('btnResume').onclick = () => pause(false);
 $('btnTitle').onclick = () => { game.save(); location.reload(); };
+$('btnBag').onclick = () => backpack.toggle();
 $('btnSettings').onclick = () => settings.open('gest', 'pause');
 $('btnTitleSettings').onclick = () => settings.open('gfx', 'title');
 $('btnTitleImport').onclick = () => settings.pickFile();
@@ -194,6 +199,9 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('importConfirm').classList.contains('hidden')) { show('importConfirm', false); return; }
   if (e.key === 'Escape' && settings?.isOpen) { settings.close(); return; }
   if (settings?.isOpen) return;   // panel owns the keyboard (sliders use arrow keys)
+  if (e.key === 'Escape' && backpack?.isOpen) { backpack.close(); return; }
+  if (e.key.toLowerCase() === 'b' && game?.mode === 'play' && $('help').classList.contains('hidden') && $('pause').classList.contains('hidden')) { backpack.toggle(); return; }
+  if (backpack?.isOpen) return;
   if (e.key.toLowerCase() === 'h' && game?.mode === 'play') {
     const open = $('help').classList.contains('hidden');
     show('help', open); show('pause', false); game.paused = open;

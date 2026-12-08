@@ -5,6 +5,7 @@
  * Use case: Created once; `start(cls)` enters play, `tick()` runs every animation frame.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Renderer } from '../render/Renderer';
 import { World } from '../world/World';
 import { heightAt, normalAt, WATER_LEVEL } from '../world/terrain';
@@ -25,10 +26,12 @@ import { Controls, SIGN_SLOT } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
 import { AutoQuality, PRESETS } from '../core/quality';
+import { rollItem, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
+import { BOSS_ULTS, ultScale, ultDuration, type UltDef } from './bossUlts';
 import type { Tutorial } from './Tutorial';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
-interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion' | 'egg'; skillId?: string; petId?: string; t: number; }
+interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion' | 'egg' | 'gear'; skillId?: string; petId?: string; item?: Item; t: number; }
 interface Later { at: number; fn: () => void; }
 /** One buffered command. Latest input wins, except a buffered dodge is never overwritten (survival first). */
 type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: number };
@@ -154,9 +157,10 @@ export class Game implements MonsterHost, PetHost {
       this.player.applyRecord(save.classes[cls]!);
       this.player.potions = save.shared.potions;
       this.pets = structuredClone(save.shared.pets);
+      this.bag = structuredClone(save.shared.bag ?? []); this.stones = save.shared.stones ?? 0;
       this.quests.load(save.quests);
       this.bossKills = new Set(save.bossKills ?? []);
-    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; }
+    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; this.bag = []; this.stones = 0; }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
@@ -179,10 +183,10 @@ export class Game implements MonsterHost, PetHost {
     const p = this.player;
     if (this.pet) this.pets.owned[this.pet.def.id] = this.pet.toRecord();
     return {
-      v: 4, savedAt: Date.now(),
+      v: 5, savedAt: Date.now(),
       active: p.cls,
       classes: { ...this.classRecords, [p.cls]: p.toRecord() },
-      shared: { potions: p.potions, pets: structuredClone(this.pets) },
+      shared: { potions: p.potions, pets: structuredClone(this.pets), bag: structuredClone(this.bag), stones: this.stones },
       world: { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
       quests: this.quests.state,
       bossKills: [...this.bossKills],
@@ -838,6 +842,226 @@ export class Game implements MonsterHost, PetHost {
     } });
   }
 
+  // ───────────────────────── equipment / backpack ─────────────────────────
+  /** Shared backpack (all classes) and 強化石. */
+  bag: Item[] = [];
+  stones = 0;
+  /** UI refresh hook (backpack panel re-renders after any change). */
+  onGearChange: (() => void) | null = null;
+
+  /** Equipment drop on kill: ~7 % normal, 12 % for +1 elites, bosses 2 items ≥ 稀有 (if the item level unlocks it). */
+  private dropGear(m: Monster) {
+    const p = this.player;
+    const others = (Object.keys(CLASSES) as ClassId[]).filter(c => c !== p.cls);
+    const n = m.def.boss ? 2 : Math.random() < (m.level > m.def.level ? 0.12 : 0.07) ? 1 : 0;
+    for (let i = 0; i < n; i++) {
+      const it = rollItem(m.level, p.cls, m.def.boss ? 2 : 0, Math.random, undefined, others);
+      this.dropLoot(m.pos.clone().add(new THREE.Vector3(Math.cos(i * 2.4) * 1.4, 0, Math.sin(i * 2.4) * 1.4)), 'gear', undefined, undefined, it);
+    }
+  }
+
+  private pickGear(it: Item): boolean {
+    if (this.bag.length >= BAG_SIZE) return false;
+    this.bag.push(it);
+    const r = RARITIES[it.rarity];
+    if (it.rarity >= 3) { this.hud.banner(`${it.rarity >= 4 ? '🌟' : '✨'} ${r.name}裝備：${it.name}`, `Lv.${it.ilvl}・按 B 打開背包`); this.vfx.pillar(this.player.pos, r.color, 14, 1.6); }
+    else this.hud.toast(`<span style="color:${r.color};font-weight:800">【${r.name}】${it.name}</span> 放進背包`);
+    this.onGearChange?.();
+    return true;
+  }
+
+  /** @return why it failed, or '' on success */
+  equipItem(uid: string): string {
+    const p = this.player, i = this.bag.findIndex(x => x.uid === uid);
+    if (i < 0) return '找不到這件裝備';
+    const it = this.bag[i];
+    if (it.cls && it.cls !== p.cls) return `這是${CLASSES[it.cls].name}的武器`;
+    if (p.level < reqLevel(it)) return `需要 Lv.${reqLevel(it)}`;
+    const old = p.gear[it.slot];
+    p.gear[it.slot] = it;
+    if (old) this.bag[i] = old; else this.bag.splice(i, 1);
+    p.refreshGear(); this.save(); this.onGearChange?.();
+    return '';
+  }
+
+  unequip(slot: Slot): string {
+    const p = this.player, it = p.gear[slot];
+    if (!it) return '';
+    if (this.bag.length >= BAG_SIZE) return '背包滿了';
+    delete p.gear[slot]; this.bag.push(it);
+    p.refreshGear(); this.save(); this.onGearChange?.();
+    return '';
+  }
+
+  /** Wear the best wearable item for every slot. @return number of slots changed. Time: O(bag × slots) */
+  autoEquipGear() {
+    const p = this.player;
+    let n = 0;
+    for (const { id } of SLOTS) {
+      const cur = p.gear[id];
+      const best = this.bag.filter(x => x.slot === id && canWear(x, p.cls, p.level)).sort((a, b) => score(b) - score(a))[0];
+      if (best && (!cur || score(best) > score(cur))) { this.equipItem(best.uid); n++; }
+    }
+    return n;
+  }
+
+  /** @return 強化石 gained */
+  disassemble(uids: string[]) {
+    let got = 0;
+    this.bag = this.bag.filter(x => { if (!uids.includes(x.uid)) return true; got += stonesFrom(x); return false; });
+    this.stones += got;
+    this.save(); this.onGearChange?.();
+    return got;
+  }
+
+  /** Enhance an item in the bag or worn. @return result text */
+  enhance(uid: string): { ok: boolean; msg: string } {
+    const p = this.player;
+    const it = this.bag.find(x => x.uid === uid) ?? Object.values(p.gear).find(x => x?.uid === uid);
+    if (!it) return { ok: false, msg: '找不到這件裝備' };
+    if (it.plus >= MAX_PLUS) return { ok: false, msg: `已經是 +${MAX_PLUS}` };
+    const { cost, chance } = enhanceCost(it);
+    if (this.stones < cost) return { ok: false, msg: `強化石不足（需要 ${cost}）` };
+    this.stones -= cost;
+    const ok = Math.random() < chance;
+    if (ok) it.plus++;
+    p.refreshGear(); this.save(); this.onGearChange?.();
+    return { ok, msg: ok ? `強化成功！${displayName(it)}` : '強化失敗…強化石消失了（裝備沒事）' };
+  }
+
+  // ───────────────────────── boss ultimates ─────────────────────────
+  ultDebug: { boss: string; kind: string; safe: THREE.Vector3 | null; scale: number } | null = null;
+  /**
+   * Cast a boss 小招/大招: warning banner, ground zones, then the hit(s). Zone positions freeze at cast time
+   * (except 'rain', which drops on wherever the hero is when each drop appears) so the warning is always truthful.
+   * @return seconds the boss holds its cast pose (0 = no ult for this boss)
+   * Time: O(zones)
+   */
+  bossUlt(m: Monster, kind: 'small' | 'big'): number {
+    const u = BOSS_ULTS[m.def.id]?.[kind];
+    const p = this.player;
+    if (!u || !p || p.dead) return 0;
+    const origin = m.pos.clone(); origin.y = heightAt(origin.x, origin.z);
+    const dir = new THREE.Vector3(p.pos.x - origin.x, 0, p.pos.z - origin.z);
+    if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
+    dir.normalize();
+    const yaw = Math.atan2(dir.x, dir.z);
+    const red = kind === 'big' ? '#ff1638' : '#ff6a2a', green = '#3dff9a';
+    const scale = ultScale(p.level, m.level);
+    const hero = () => this.player.pos;
+    const inC = (c: THREE.Vector3, r: number) => Math.hypot(hero().x - c.x, hero().z - c.z) < r;
+    // Generous to the hero: hit areas shrink by 0.2 m, safe areas grow by 0.3 m (the damage is huge, the input is a webcam).
+    const waves = new Map<number, (() => boolean)[]>();
+    const wave = (t: number, test: () => boolean) => { const k = Math.round(t * 100) / 100; (waves.get(k) ?? waves.set(k, []).get(k)!).push(test); };
+    const ring = (r0: number, r1: number) => new THREE.RingGeometry(Math.max(0.01, r0), r1, 72).rotateX(-Math.PI / 2);
+    const disc = (r: number) => new THREE.CircleGeometry(r, 72).rotateX(-Math.PI / 2);
+    const rectGeo = (w: number, len: number, z0: number) => new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2).translate(0, 0, z0 + len / 2);
+    const rectEdge = (w: number, len: number, z0: number, e = 0.22) => {
+      const sh = new THREE.Shape([new THREE.Vector2(-w / 2, z0), new THREE.Vector2(w / 2, z0), new THREE.Vector2(w / 2, z0 + len), new THREE.Vector2(-w / 2, z0 + len)]);
+      sh.holes.push(new THREE.Path([new THREE.Vector2(-w / 2 + e, z0 + e), new THREE.Vector2(-w / 2 + e, z0 + len - e), new THREE.Vector2(w / 2 - e, z0 + len - e), new THREE.Vector2(w / 2 - e, z0 + e)]));
+      return new THREE.ShapeGeometry(sh).rotateX(Math.PI / 2);   // shape is XY with +Y → we want +Z
+    };
+    // Test/debug hook: one point that is safe from every wave (null when no single point is, e.g. rain or two-stage ults).
+    const perp = new THREE.Vector3(dir.z, 0, -dir.x);
+    let safe: THREE.Vector3 | null = null;
+    const at = (a: 'boss' | 'player') => (a === 'boss' ? origin.clone() : new THREE.Vector3(p.pos.x, heightAt(p.pos.x, p.pos.z), p.pos.z));
+
+    for (const z of u.zones) {
+      const t = u.warn + (z.delay ?? 0);
+      if (z.t === 'circle') {
+        const c = at(z.at);
+        this.vfx.ultZone(disc(z.r), ring(z.r - 0.25, z.r), c, 0, t, red, 'radial');
+        wave(t, () => inC(c, z.r - 0.2));
+        safe = z.at === 'boss' ? origin.clone().addScaledVector(dir, z.r + 3) : c.clone().addScaledVector(perp, z.r + 2);
+      } else if (z.t === 'donut') {
+        const c = at(z.at);
+        this.vfx.ultZone(ring(z.r0, z.r1), mergeGeometries([ring(z.r0, z.r0 + 0.25), ring(z.r1 - 0.25, z.r1)]), c, 0, t, red, 'fade');
+        wave(t, () => !inC(c, z.r0 + 0.3) && inC(c, z.r1 - 0.2));
+        safe = z.at === 'boss' ? origin.clone().addScaledVector(dir, Math.min(2.5, z.r0 * 0.5)) : c.clone();
+      } else if (z.t === 'lines') {
+        for (let i = 0; i < z.n; i++) {
+          const a = yaw + (i * Math.PI * 2) / z.n;
+          const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+          this.vfx.ultZone(rectGeo(z.w, z.len, 0), rectEdge(z.w, z.len, 0), origin, a, t, red, 'forward');
+          wave(t, () => {
+            const v = new THREE.Vector3(hero().x - origin.x, 0, hero().z - origin.z);
+            const along = v.dot(d), perp = Math.abs(v.x * d.z - v.z * d.x);
+            return along > -0.5 && along < z.len - 0.2 && perp < z.w / 2 - 0.2;
+          });
+        }
+        safe = z.n === 1 ? new THREE.Vector3(p.pos.x, 0, p.pos.z).addScaledVector(perp, z.w / 2 + 2.5)
+          : origin.clone().addScaledVector(dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / z.n), 10);
+      } else if (z.t === 'lanes') {
+        const lane = (pos: THREE.Vector3) => Math.round(new THREE.Vector3(pos.x - origin.x, 0, pos.z - origin.z).dot(dir) / z.w + (z.n - 1) / 2);
+        const mine = THREE.MathUtils.clamp(lane(p.pos), 0, z.n - 1);
+        // Safe lane: 1–2 lanes from the hero (never the one they stand in → they must move, but can always make it).
+        let gap = z.gap;
+        if (gap < 0) { const opts = [-2, -1, 1, 2].map(o => mine + o).filter(j => j >= 0 && j < z.n); gap = opts[Math.floor(Math.random() * opts.length)]; }
+        for (let j = 0; j < z.n; j++) {
+          const off = (j - (z.n - 1) / 2) * z.w;
+          const c = origin.clone().addScaledVector(dir, off);
+          // strip: long axis perpendicular to dir → rotate a w×len rect (centred) by yaw + 90°
+          const g = new THREE.PlaneGeometry(z.w, z.len).rotateX(-Math.PI / 2), e = rectEdge(z.w, z.len, -z.len / 2);
+          this.vfx.ultZone(g, e, c, yaw + Math.PI / 2, t, j === gap ? green : red, 'fade', j === gap);
+        }
+        wave(t, () => {
+          const v = new THREE.Vector3(hero().x - origin.x, 0, hero().z - origin.z);
+          const along = v.dot(dir) / z.w + (z.n - 1) / 2, perp = Math.abs(v.x * dir.z - v.z * dir.x);
+          const j = Math.round(along), inGap = Math.abs(along - gap) < 0.5 + 0.3 / z.w;
+          return j >= 0 && j < z.n && !inGap && perp < z.len / 2;
+        });
+        safe = origin.clone().addScaledVector(dir, (gap - (z.n - 1) / 2) * z.w).addScaledVector(perp, new THREE.Vector3(p.pos.x - origin.x, 0, p.pos.z - origin.z).dot(perp));
+      } else if (z.t === 'arena') {
+        // First safe circle 6–10 m from the hero (reachable in the warning time even after gesture lag); others anywhere.
+        const safes: THREE.Vector3[] = [];
+        for (let i = 0, tries = 0; i < z.safe && tries < 200; tries++) {
+          const near = i === 0;
+          const a = Math.random() * Math.PI * 2, d = near ? 6 + Math.random() * 4 : 5 + Math.random() * (z.r - 9);
+          const c = near ? new THREE.Vector3(p.pos.x + Math.cos(a) * d, 0, p.pos.z + Math.sin(a) * d) : new THREE.Vector3(origin.x + Math.cos(a) * d, 0, origin.z + Math.sin(a) * d);
+          const fromBoss = Math.hypot(c.x - origin.x, c.z - origin.z);
+          if (fromBoss > z.r - z.safeR - 1 || fromBoss < 3.5 || safes.some(s => s.distanceTo(c) < z.safeR * 2.5)) continue;
+          c.y = heightAt(c.x, c.z); safes.push(c); i++;
+        }
+        this.vfx.ultZone(disc(z.r), ring(z.r - 0.3, z.r), origin, 0, t, red, 'radial');
+        for (const c of safes) this.vfx.ultZone(disc(z.safeR), ring(z.safeR - 0.25, z.safeR), c, 0, t, green, 'fade', true);
+        wave(t, () => inC(origin, z.r - 0.2) && !safes.some(c => inC(c, z.safeR + 0.3)));
+        safe = safes[0]?.clone() ?? null;
+      } else if (z.t === 'rain') {
+        for (let i = 0; i < z.n; i++) {
+          this.later.push({ at: this.now + i * z.step, fn: () => {
+            if (!m.alive || this.player.dead) return;
+            const c = i === 0 ? at('player') : this.playerSpot(z.spread * 0.5);
+            c.y = heightAt(c.x, c.z);
+            this.vfx.ultZone(disc(z.r), ring(z.r - 0.25, z.r), c, 0, u.warn, red, 'radial');
+            this.later.push({ at: this.now + u.warn, fn: () => { if (m.alive) this.ultLand(m, u, c, z.r, inC(c, z.r - 0.2), (u.pct * scale) / z.n); } });
+          } });
+        }
+      }
+    }
+    if (u.zones.length > 1 || u.zones.some(z => z.t === 'rain')) safe = null;
+    this.ultDebug = { boss: m.def.id, kind, safe, scale };
+    for (const [t, tests] of waves) {
+      this.later.push({ at: this.now + t, fn: () => { if (m.alive) this.ultLand(m, u, origin, 6, tests.some(f => f()), u.pct * scale); } });
+    }
+    this.hud.ultWarn(kind, `${u.icon} ${m.def.name}「${u.name}」`, u.hint, u.warn, scale < 1 ? `等級壓制：傷害 ×${scale.toFixed(2)}` : '');
+    return ultDuration(u) + 0.2;
+  }
+
+  /** Resolve one ult wave. @param hit whether the hero stood in the danger area at impact */
+  private ultLand(m: Monster, u: UltDef, c: THREE.Vector3, r: number, hit: boolean, pct: number) {
+    this.vfx.ring(c, u.color ?? '#ff4060', r, 0.5);
+    this.vfx.burst(c.clone().setY(c.y + 0.5), m.def.color2 ?? m.def.color ?? '#ff6080', 40, 7, 0.8, 0.6, -6, 3);
+    this.shake(0.55);
+    const p = this.player;
+    if (!hit || p.dead) return;
+    const before = this.now < p.invulnUntil;
+    this.hurtPlayer(p.maxHp * pct, true);
+    if (u.knock && !before && !p.dead) {
+      const away = new THREE.Vector3(p.pos.x - m.pos.x, 0, p.pos.z - m.pos.z);
+      if (away.lengthSq() > 0.01) this.knockV.copy(away.normalize().multiplyScalar(u.knock * 4));
+    }
+  }
+
   /** @param angle yaw offset (rad) so volleys fan out; the centre shot always aims at the player. */
   shootAtPlayer(m: Monster, from: THREE.Vector3, dmg: number, angle = 0, delay = 0.45) {
     const col = m.def.color2 ?? '#b070ff';
@@ -867,7 +1091,9 @@ export class Game implements MonsterHost, PetHost {
     }
   }
 
-  private hurtPlayer(raw: number) {
+  /** @param ult boss-ultimate hit: `raw` is already a share of max HP, so flat DEF and the ±10 % roll don't apply
+   *  (shield buffs, pet guard, pet bubble and roll i-frames still do). */
+  private hurtPlayer(raw: number, ult = false) {
     const p = this.player;
     if (p.dead || this.now < p.invulnUntil) { if (!p.dead) this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, 'MISS', 'miss'); return; }
     if (this.petShield) {
@@ -877,7 +1103,7 @@ export class Game implements MonsterHost, PetHost {
       this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#9fe8ff', 30, 4, 0.6, 0.5);
       return;
     }
-    const dmg = Math.max(1, Math.round((raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (1 - this.petGuard()) * (0.9 + Math.random() * 0.2)));
+    const dmg = Math.max(1, Math.round((ult ? raw : raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (1 - this.petGuard()) * (ult ? 1 : 0.9 + Math.random() * 0.2)));
     p.hp -= dmg;
     this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, `-${dmg}`, 'hurt');
     this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ff5577', 14, 4, 0.5, 0.4);
@@ -935,6 +1161,7 @@ export class Game implements MonsterHost, PetHost {
       if (pickFrom.length) this.dropLoot(m.pos, 'scroll', pickFrom[Math.floor(Math.random() * pickFrom.length)].id);
     }
     if (Math.random() < (m.def.boss ? 1 : 0.14)) this.dropLoot(m.pos.clone().add(new THREE.Vector3(1, 0, 0.5)), 'potion');
+    this.dropGear(m);
   }
 
   private gainXp(xp: number) {
@@ -1300,9 +1527,21 @@ export class Game implements MonsterHost, PetHost {
 
   private scrollGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 12);
   private potionGeo = new THREE.SphereGeometry(0.3, 16, 12);
-  dropLoot(at: THREE.Vector3, kind: 'scroll' | 'potion' | 'egg', skillId?: string, petId?: string) {
+  private gearGeo = new THREE.OctahedronGeometry(1, 0);
+  dropLoot(at: THREE.Vector3, kind: 'scroll' | 'potion' | 'egg' | 'gear', skillId?: string, petId?: string, item?: Item) {
     const g = new THREE.Group();
-    if (kind === 'egg') {
+    if (kind === 'gear') {
+      // Rarity reads from far away: gem colour + a light beam from 稀有 up (taller and brighter for 英雄+).
+      const col = RARITIES[item!.rarity].color;
+      const gem = new THREE.Mesh(this.gearGeo, toon({ color: col, emissive: col, emissiveIntensity: 0.5 + item!.rarity * 0.15, rim: 0.9 }));
+      gem.scale.set(0.32, 0.42, 0.32);
+      g.add(gem);
+      if (item!.rarity >= 2) {
+        const h = item!.rarity >= 3 ? 12 : 6;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, h, 10, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(2), transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
+        beam.position.y = h / 2; g.add(beam);
+      }
+    } else if (kind === 'egg') {
       const d = petById(petId!)!;
       const shell = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 14), toon({ color: '#fff8ee', emissive: d.color, emissiveIntensity: 0.35, rim: 0.9, rimColor: d.color2 }));
       shell.scale.set(0.85, 1.1, 0.85);
@@ -1329,7 +1568,7 @@ export class Game implements MonsterHost, PetHost {
     }
     g.position.copy(at); g.position.y = heightAt(at.x, at.z) + 0.8;
     this.world.scene.add(g);
-    this.loot.push({ obj: g, kind, skillId, petId, t: 0 });
+    this.loot.push({ obj: g, kind, skillId, petId, item, t: 0 });
     this.vfx.burst(g.position, '#fff6c0', 20, 3, 0.5, 0.6);
   }
 
@@ -1349,6 +1588,13 @@ export class Game implements MonsterHost, PetHost {
       l.obj.position.y = base + Math.sin(l.t * 3) * 0.15;
       if (!p.dead && d < 1.3 && l.t > 0.6) {
         if (l.kind === 'potion') { p.potions++; this.hud.toast('🧪 撿到回復藥水'); }
+        else if (l.kind === 'gear') {
+          if (!this.pickGear(l.item!)) {
+            // bag full: leave it on the ground (it still expires after 2 minutes) and say so once in a while
+            if (l.t - (l as any).warned > 6 || !(l as any).warned) { (l as any).warned = l.t; this.hud.toast('🎒 背包滿了！按 B 整理（分解不要的裝備）'); }
+            continue;
+          }
+        }
         else if (l.kind === 'egg') {
           const d = petById(l.petId!)!;
           if (!this.pets.owned[d.id] && !this.pets.eggs.includes(d.id)) this.pets.eggs.push(d.id);
@@ -1379,7 +1625,7 @@ export class Game implements MonsterHost, PetHost {
         }
         this.vfx.burst(l.obj.position, '#fff6c0', 30, 4, 0.6, 0.6);
         this.vfx.remove(l.obj); this.loot.splice(i, 1);
-      } else if (l.t > 120) { this.vfx.remove(l.obj); this.loot.splice(i, 1); }
+      } else if (l.t > (l.kind === 'gear' && l.item!.rarity >= 3 ? 300 : 120)) { this.vfx.remove(l.obj); this.loot.splice(i, 1); }
     }
   }
 
@@ -1634,7 +1880,7 @@ export class Game implements MonsterHost, PetHost {
     this.hud.worldTags(tags, this.camera);
     const dots: { x: number; z: number; c: string; r?: number }[] = [];
     for (const m of this.monsters) if (m.alive) dots.push({ x: m.pos.x, z: m.pos.z, c: m.def.boss ? '#ff2d6a' : '#ff6b6b', r: m.def.boss ? 6 : 3 });
-    for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : l.kind === 'egg' ? '#ffffff' : '#ff9ec7', r: l.kind === 'egg' ? 5 : 3.5 });
+    for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : l.kind === 'egg' ? '#ffffff' : l.kind === 'gear' ? RARITIES[l.item!.rarity].color : '#ff9ec7', r: l.kind === 'egg' ? 5 : 3.5 });
     for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: this.player.level < MAPS[pt.to].minLevel ? '#ff8a8a' : '#7fd4ff', r: 6 });
     for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
     for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
