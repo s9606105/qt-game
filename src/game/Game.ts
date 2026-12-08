@@ -53,6 +53,8 @@ export class Game implements MonsterHost {
   projectiles: Projectile[] = [];
   loot: Loot[] = [];
   later: Later[] = [];
+  /** Knockback velocity from rams and boss slams; decays fast and is added on top of normal movement. */
+  private knockV = new THREE.Vector3();
   clock = new THREE.Timer();
   now = 0;
   mode: 'menu' | 'play' = 'menu';
@@ -221,7 +223,7 @@ export class Game implements MonsterHost {
     this.loot = [];
     for (const pr of this.projectiles) this.vfx.remove(pr.obj);
     this.projectiles = [];
-    this.later = []; this.buffer = null;
+    this.later = []; this.buffer = null; this.knockV.set(0, 0, 0);
     for (const n of this.npcs) n.dispose(this.world.scene);
     this.npcs = []; this.closeDialog(); this.dismissed.clear();
     if (this.world.def !== def) this.world.load(def);
@@ -372,7 +374,8 @@ export class Game implements MonsterHost {
       const target = wish.multiplyScalar(sp);
       p.vel.lerp(target, 1 - Math.pow(0.0005, dt));
     }
-    const next = p.pos.clone().addScaledVector(p.vel, dt);
+    const next = p.pos.clone().addScaledVector(p.vel, dt).addScaledVector(this.knockV, dt);
+    this.knockV.multiplyScalar(Math.pow(0.004, dt));
     // water and cliffs are walls; slide by testing axes separately
     const ok = (x: number, z: number) => heightAt(x, z) > WATER_LEVEL - 0.35 && normalAt(x, z).y > 0.55;
     if (!ok(next.x, next.z)) {
@@ -548,6 +551,7 @@ export class Game implements MonsterHost {
           this.vfx.ring(c, color, s.radius!, 0.5);
           this.vfx.burst(c.clone().setY(c.y + 0.6), color, 40, s.radius! * 2, 0.6, 0.6, -2, 1);
           this.hitArea(c, s.radius!, mul, s, { knock: 1 });
+          if (s.heal) this.heal(p.maxHp * s.heal);
         } });
         break;
       }
@@ -759,7 +763,7 @@ export class Game implements MonsterHost {
     const p = this.player;
     const crit = Math.random() < 0.12;
     // golems' armor shows up in the number the player sees, so "this one is tanky" reads instantly
-    const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1) * (1 - (m.def.armor ?? 0))));
+    const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1) * (1 - m.armorNow(this.now))));
     const killed = m.damage(dmg, this.now);
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 0.3), this.camera, crit ? `${dmg}!` : `${dmg}`, crit ? 'crit' : '');
     this.vfx.burst(m.pos.clone().setY(m.pos.y + m.height * 0.5), crit ? '#ffe066' : '#ffffff', crit ? 16 : 8, 4, 0.45, 0.35);
@@ -776,7 +780,7 @@ export class Game implements MonsterHost {
   }
 
   // ───────────────────────── monsters ─────────────────────────
-  telegraphHit(m: Monster, center: THREE.Vector3, radius: number, delay: number, dmg: number) {
+  telegraphHit(m: Monster, center: THREE.Vector3, radius: number, delay: number, dmg: number, knock = 0) {
     center.y = heightAt(center.x, center.z);
     this.vfx.telegraph(center, radius, delay);
     this.later.push({ at: this.now + delay, fn: () => {
@@ -784,7 +788,16 @@ export class Game implements MonsterHost {
       this.vfx.burst(center.clone().setY(center.y + 0.3), m.def.color2 ?? m.def.color ?? '#c9a0ff', 24, 5, 0.6, 0.5, -6, 2);
       if (m.def.boss) { this.vfx.ring(center, '#ff6680', radius, 0.4); this.shake(0.4); }
       const p = this.player;
-      if (!p.dead && Math.hypot(p.pos.x - center.x, p.pos.z - center.z) < radius + 0.4) this.hurtPlayer(dmg);
+      if (!p.dead && Math.hypot(p.pos.x - center.x, p.pos.z - center.z) < radius + 0.4) {
+        const hit = this.now >= p.invulnUntil;
+        this.hurtPlayer(dmg);
+        if (knock && hit && !p.dead) {
+          // shove away from the impact (or from the attacker when it landed right on top of us)
+          const away = new THREE.Vector3(p.pos.x - center.x, 0, p.pos.z - center.z);
+          if (away.lengthSq() < 0.25) away.set(p.pos.x - m.pos.x, 0, p.pos.z - m.pos.z);
+          this.knockV.copy(away.normalize().multiplyScalar(knock * 4));
+        }
+      }
     } });
   }
 
@@ -952,7 +965,8 @@ export class Game implements MonsterHost {
     const bye: [string, () => void] = ['再見', () => this.dismiss()];
     if (talk) {
       this.questToasts(q.onEvent({ type: 'talk', npc: n.def.id }));
-      show(talk.o.line, [['好', () => this.dismiss()]], talk.q);
+      // if that talk finished a quest handed in to this same NPC, continue straight into the turn-in
+      show(talk.o.line, [['好', () => { if (q.turnIns(n.def.id).length) this.renderDialog(); else this.dismiss(); }]], talk.q);
       return;
     }
     if (ready) {
@@ -1075,7 +1089,7 @@ export class Game implements MonsterHost {
     if (kind === 'scroll') {
       const s = skillById(skillId!);
       // other-class scrolls wear that class's colour so the "rare" drop reads at a glance
-      const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a'][s.tier];
+      const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a', '#ff7ad8'][s.tier];
       const body = new THREE.Mesh(this.scrollGeo, toon({ color: '#fff4d8', emissive: tierCol, emissiveIntensity: 0.5, rim: 0.8, rimColor: tierCol }));
       body.rotation.z = Math.PI / 2;
       const ribbon = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 16), toon({ color: tierCol, emissive: tierCol, emissiveIntensity: 1 }));

@@ -102,12 +102,70 @@ export const QUESTS: QuestDef[] = [
     id: 'main8', kind: 'main', title: '星夜魔女', giver: 'traveler', turnIn: 'elder', requires: ['main7'], minLevel: 24,
     offer: ['星之神殿裡住著「星夜魔女」，是她把亡靈和魔像喚醒的。', '她會降下流星雨，還會瞬間移動。站著不動就會被砸中！', '這是最後的旅程了。打倒她之後，回櫻花村向村長報告吧。'],
     progress: '星之神殿在冰晶雪原北邊的傳送門。流星雨要一直移動、必要時翻滾。',
-    complete: ['你……打倒了星夜魔女？', '天空恢復平靜了。櫻花村的英雄，謝謝你。', '（全部主線完成！可以繼續挑戰 Boss、收集所有技能、練到 Lv.30。）'],
+    complete: ['你……打倒了星夜魔女？', '天空恢復平靜了。櫻花村的英雄，謝謝你。', '……可是，星夜魔女消失前說了「月亮快被吃掉了」。', '（第一部完成！練到 Lv.28 後再來找村長，新的旅程在等著你。）'],
     objectives: [
       { type: 'reach', text: '前往星之神殿', map: 'starshrine' },
       { type: 'boss', text: '擊敗星夜魔女', boss: 'boss_witch', map: 'starshrine' },
     ],
     reward: { xp: 8000, potions: 5 },
+  },
+
+  // ───────── 第二部：Lv.30–50 ─────────
+  {
+    id: 'main9', kind: 'main', title: '月亮的預兆', giver: 'elder', turnIn: 'diver', requires: ['main8'], minLevel: 28,
+    offer: ['你也注意到了嗎？最近的月亮一天比一天暗。', '星夜魔女只是棋子，真正的源頭在世界盡頭的「月影深淵」。', '你的力量已經接近職業的極限了……總有一天，你會需要踏上「轉職」之路。', '先往星之神殿北邊走，海灣有位叫珊娜的海女，她看過月蝕的徵兆。'],
+    progress: '珊瑚海灣在星之神殿北邊的傳送門。',
+    complete: ['莉莉婆婆叫你來的？', '每到滿月，海裡的珊瑚就會發出紫色的光，寄居蟹也變得好凶。'],
+    objectives: [
+      { type: 'reach', text: '前往珊瑚海灣', map: 'coralbay' },
+      { type: 'talk', text: '找到海女珊娜', npc: 'diver', map: 'coralbay', line: '你就是打倒星夜魔女的冒險者？我一直在等你！' },
+    ],
+    reward: { xp: 9000, potions: 4 },
+  },
+  {
+    id: 'main10', kind: 'main', title: '珊瑚蟹王', giver: 'diver', requires: ['main9'], minLevel: 31,
+    offer: ['讓寄居蟹發狂的，是住在珊瑚王座的「珊瑚蟹王」。', '牠會縮進殼裡——那時候打牠幾乎沒傷害，趁機躲開泡泡炸彈！', '等牠從殼裡衝出來撞你，往旁邊翻滾。'],
+    progress: '先清一些海灣的怪物，再去西北的珊瑚王座找蟹王。牠縮殼時別浪費大招。',
+    complete: ['海水變回藍色了！', '蟹王的殼裡卡著一塊燒焦的狐毛……是從北邊的火山飄過來的嗎？'],
+    objectives: [
+      { type: 'kill', text: '擊敗海灣的怪物', monsters: ['crab_s', 'slime_sea', 'ghost_jelly', 'crab_big'], count: 10, map: 'coralbay' },
+      { type: 'boss', text: '擊敗珊瑚蟹王', boss: 'boss_crab', map: 'coralbay' },
+    ],
+    reward: { xp: 18000, potions: 5, scrollTier: 4 },
+  },
+  {
+    id: 'main11', kind: 'main', title: '九尾焰狐', giver: 'diver', turnIn: 'smith', requires: ['main10'], minLevel: 36,
+    offer: ['海灣北邊是熔岩火山，有位鍛冶師葛倫住在山腳。', '聽說山頂的神社住著一隻九條尾巴的狐狸。', '小心火狐，牠們跑過的地方會燒起來。'],
+    progress: '熔岩火山在珊瑚海灣北邊。九尾焰狐在山頂的狐火神社。',
+    complete: ['你把焰狐打倒了？！', '牠的尾巴上纏著月光做的鎖鏈……有人在操縱牠。鎖鏈的另一端，指向天上。'],
+    objectives: [
+      { type: 'reach', text: '前往熔岩火山', map: 'volcano' },
+      { type: 'boss', text: '擊敗九尾焰狐', boss: 'boss_fox', map: 'volcano' },
+    ],
+    reward: { xp: 26000, potions: 5 },
+  },
+  {
+    id: 'main12', kind: 'main', title: '墮落的騎士團長', giver: 'smith', turnIn: 'squire', requires: ['main11'], minLevel: 42,
+    offer: ['火山北邊的傳送門通往「雲上天空城」。', '城裡的天空騎士以前是守護月亮的，現在卻……', '去找見習騎士艾琳吧，她還沒被控制。'],
+    progress: '雲上天空城在熔岩火山北邊。先清掉一些被控制的怪物，再去天空王座。',
+    complete: ['團長大人……終於醒過來了。', '他說，月蝕女王就在深淵的最底層。謝謝你救了他。'],
+    objectives: [
+      { type: 'reach', text: '前往雲上天空城', map: 'skycity' },
+      { type: 'kill', text: '擊敗天空城的怪物', monsters: ['sheep_s', 'skel_sky', 'ghost_wind', 'sheep_big'], count: 12, map: 'skycity' },
+      { type: 'boss', text: '擊敗天空騎士團長', boss: 'boss_sky', map: 'skycity' },
+    ],
+    reward: { xp: 36000, potions: 6, scrollTier: 4 },
+  },
+  {
+    id: 'main13', kind: 'main', title: '月蝕女王', giver: 'squire', turnIn: 'elder', requires: ['main12'], minLevel: 47,
+    offer: ['月影深淵在天空城的北端，是世界的盡頭。', '月蝕女王會輪流使出前面所有 Boss 的招式：流星雨、兩段衝擊波、扇形彈幕。', '看清楚地上的紅圈，一個一個躲開。拜託你了！'],
+    progress: '月影深淵在雲上天空城北邊。月蝕女王在深淵中央的月蝕祭壇。',
+    complete: ['月亮……又亮起來了。', '你是櫻花村、不，是整個世界的英雄。', '（全部主線完成！可以繼續挑戰 Boss、收集第四階技能、練到 Lv.50。）'],
+    objectives: [
+      { type: 'reach', text: '前往月影深淵', map: 'abyss' },
+      { type: 'boss', text: '擊敗月蝕女王', boss: 'boss_moon', map: 'abyss' },
+    ],
+    reward: { xp: 60000, potions: 8 },
   },
 
   // ───────── 支線 ─────────
@@ -182,6 +240,55 @@ export const QUESTS: QuestDef[] = [
     complete: ['好暖和……謝謝你！', '藥水分你一些，路上小心。'],
     objectives: [{ type: 'collect', text: '收集冰晶核心', item: 'core', icon: '💎', from: ['golem_ice'], chance: 0.5, count: 4, map: 'snowfield' }],
     reward: { xp: 2600, potions: 4 },
+  },
+  // ───────── 第二部支線 ─────────
+  {
+    id: 'side_pearl', kind: 'side', title: '寄居蟹的珍珠', giver: 'diver', requires: ['main9'],
+    offer: ['寄居蟹會把撿到的珍珠藏在殼裡。', '幫我收集 6 顆，我想做一條項鍊！', '記得：牠縮進殼裡時打不太動，等牠出來再打。'],
+    progress: '打倒寄居小蟹或珊瑚巨蟹就有機會拿到珍珠。',
+    complete: ['好漂亮！項鍊做好了。', '這本卷軸是在沉船裡找到的，送你。'],
+    objectives: [{ type: 'collect', text: '收集珍珠', item: 'pearl', icon: '🦪', from: ['crab_s', 'crab_big'], chance: 0.45, count: 6, map: 'coralbay' }],
+    reward: { xp: 12000, scrollTier: 4 },
+  },
+  {
+    id: 'side_jelly2', kind: 'side', title: '漂流的水母', giver: 'diver', requires: ['main9'],
+    offer: ['水母幽靈會一次射三發水彈，害我都不敢下水。', '幫我打倒 8 隻好嗎？'],
+    progress: '水母幽靈在海灣的外圍飄來飄去。',
+    complete: ['終於可以安心潛水了！', '這些藥水分你。'],
+    objectives: [{ type: 'kill', text: '擊敗水母幽靈', monsters: ['ghost_jelly'], count: 8, map: 'coralbay' }],
+    reward: { xp: 11000, potions: 4 },
+  },
+  {
+    id: 'side_fur', kind: 'side', title: '狐火之毛', giver: 'smith', requires: ['main10'],
+    offer: ['火狐的尾巴毛是最好的鍛造燃料，燒起來永遠不會熄。', '幫我收集 5 撮「狐火之毛」吧。'],
+    progress: '打倒火狐就有機會掉落狐火之毛。別踩到牠留下的火圈！',
+    complete: ['好燙好燙！就是這個！', '用它打了一本卷軸，拿去吧。'],
+    objectives: [{ type: 'collect', text: '收集狐火之毛', item: 'fur', icon: '🔥', from: ['fox_s'], chance: 0.45, count: 5, map: 'volcano' }],
+    reward: { xp: 16000, scrollTier: 4 },
+  },
+  {
+    id: 'side_lava', kind: 'side', title: '熔岩魔像', giver: 'smith', requires: ['main10'], minLevel: 38,
+    offer: ['熔岩魔像一直把我的礦坑踩垮。', '牠們很硬，舉手時快跑開。幫我打倒 6 隻！'],
+    progress: '熔岩魔像在火山的上半部。',
+    complete: ['礦坑安全了，謝啦！'],
+    objectives: [{ type: 'kill', text: '擊敗熔岩魔像', monsters: ['golem_lava'], count: 6, map: 'volcano' }],
+    reward: { xp: 18000, potions: 5 },
+  },
+  {
+    id: 'side_wool', kind: 'side', title: '雲朵羊毛', giver: 'squire', requires: ['main11'],
+    offer: ['雲朵綿羊的毛可以做成會飄的披風！', '不過牠們會低頭衝撞，被撞到會飛很遠喔。', '幫我收集 6 團羊毛吧。'],
+    progress: '雲朵綿羊或雷雲綿羊身上都有雲朵羊毛。看到牠低頭蓄力就往旁邊閃。',
+    complete: ['好軟好輕！', '這是騎士團的藥水，請收下。'],
+    objectives: [{ type: 'collect', text: '收集雲朵羊毛', item: 'wool', icon: '☁️', from: ['sheep_s', 'sheep_big'], chance: 0.45, count: 6, map: 'skycity' }],
+    reward: { xp: 24000, potions: 6 },
+  },
+  {
+    id: 'side_abyss', kind: 'side', title: '深淵巡邏', giver: 'miko', requires: ['main12'], repeatable: true,
+    offer: ['深淵的怪物會不斷從裂縫爬出來。', '每打倒 15 隻，就回來找我領賞吧。可以一直重複接。'],
+    progress: '月影深淵的任何怪物都算。',
+    complete: ['辛苦了，這是月之巫女的祝福。'],
+    objectives: [{ type: 'kill', text: '擊敗深淵的怪物', monsters: ['slime_moon', 'crab_moon', 'fox_moon', 'ghost_moon', 'golem_moon'], count: 15, map: 'abyss' }],
+    reward: { xp: 30000, potions: 3 },
   },
 ];
 

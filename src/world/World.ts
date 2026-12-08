@@ -119,7 +119,7 @@ export class World {
   private buildWater() {
     const mat = new THREE.ShaderMaterial({
       transparent: true, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uDeep: { value: new THREE.Color(this.def.water?.deep ?? '#4d9ef2') }, uLight: { value: new THREE.Color(this.def.water?.light ?? '#8ce0fa') } }]),
       vertexShader: `
         varying vec3 vW;
         #include <fog_pars_vertex>
@@ -129,14 +129,14 @@ export class World {
           #include <fog_vertex>
         }`,
       fragmentShader: `
-        uniform float uTime; varying vec3 vW;
+        uniform float uTime; uniform vec3 uDeep; uniform vec3 uLight; varying vec3 vW;
         #include <common>
         #include <fog_pars_fragment>
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
         float n2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
         void main(){
           vec2 p = vW.xz*0.35; float w = n2(p + uTime*0.25) * 0.6 + n2(p*2.3 - uTime*0.3)*0.4;
-          vec3 c = mix(vec3(0.30,0.62,0.95), vec3(0.55,0.88,0.98), w);
+          vec3 c = mix(uDeep, uLight, w);
           c += step(0.82, n2(p*3.0 + vec2(uTime*0.6, -uTime*0.4))) * 0.45;
           gl_FragColor = vec4(c, 0.82);
           #include <fog_fragment>
@@ -426,6 +426,10 @@ export class World {
     snow: ['0.95,0.97,1.0', '0.8,0.9,1.0', 1.6, 0.6, 1.0, 0.9],
     spore: ['0.85,1.0,0.45', '0.75,1.0,0.8', -0.35, 0.4, 1.0, 0.7],
     star: ['1.0,0.92,0.55', '1.0,0.65,0.95', 0.25, 0.3, 1.0, 1.0],
+    bubble: ['0.75,0.95,1.0', '1.0,1.0,1.0', -0.6, 0.3, 1.0, 0.55],
+    ember: ['1.0,0.45,0.12', '1.0,0.85,0.3', -0.9, 0.6, 1.0, 1.0],
+    feather: ['1.0,1.0,1.0', '1.0,0.95,0.8', 0.7, 1.2, 2.2, 0.9],
+    moon: ['0.45,0.3,0.85', '0.8,0.4,0.8', -0.25, 0.2, 1.0, 0.6],
   } as const;
 
   private buildPetals(kind: keyof typeof World.PARTICLES) {
@@ -446,8 +450,8 @@ export class World {
           vec3 w = vec3(uFocus.x + rel.x, uFocus.y + p.y - 4.0, uFocus.z + rel.y);
           vec4 mv = viewMatrix*vec4(w,1.0); gl_Position = projectionMatrix*mv; gl_PointSize = min(12.0, (4.0 + aSeed*4.0) * (30.0 / -mv.z)); vS = aSeed; }`,
       fragmentShader: `varying float vS; void main(){ vec2 c = gl_PointCoord - 0.5; c.x *= ${stretch.toFixed(2)}; float d = length(c); if (d > 0.5) discard;
-          gl_FragColor = vec4(mix(vec3(${ca}), vec3(${cb}), vS) * ${kind === 'star' || kind === 'spore' ? '1.6' : '1.0'}, ${alpha.toFixed(2)} * smoothstep(0.5, 0.3, d)); }`,
-      blending: kind === 'star' || kind === 'spore' ? THREE.AdditiveBlending : THREE.NormalBlending,
+          gl_FragColor = vec4(mix(vec3(${ca}), vec3(${cb}), vS) * ${kind === 'star' || kind === 'spore' || kind === 'ember' ? '1.6' : '1.0'}, ${alpha.toFixed(2)} * smoothstep(0.5, 0.3, d)); }`,
+      blending: kind === 'star' || kind === 'spore' || kind === 'ember' || kind === 'moon' ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
     const petals = new THREE.Points(geo, mat);
     petals.frustumCulled = false;
@@ -455,14 +459,15 @@ export class World {
   }
 
   /** Giant mushrooms / glowing crystals: instanced, deterministic per seed, solid obstacles. Time: O(count) */
-  private buildProps(pr: { kind: 'mushroom' | 'crystal'; count: number; color: string; color2: string }) {
+  private buildProps(pr: { kind: 'mushroom' | 'crystal' | 'coral' | 'cloud'; count: number; color: string; color2: string }) {
     const S = this.def.size;
     const spots: { x: number; z: number; s: number; r: number }[] = [];
     for (let t = 0; spots.length < pr.count && t < pr.count * 30; t++) {
       const x = (rand() - 0.5) * S * 0.85, z = (rand() - 0.5) * S * 0.85;
       if (!this.canPlace(x, z, 0.75)) continue;
-      spots.push({ x, z, s: pr.kind === 'mushroom' ? 1.2 + rand() * 2.2 : 0.8 + rand() * 1.8, r: rand() * 6.28 });
+      spots.push({ x, z, s: pr.kind === 'mushroom' ? 1.2 + rand() * 2.2 : pr.kind === 'cloud' ? 1 + rand() * 1.6 : 0.8 + rand() * 1.8, r: rand() * 6.28 });
     }
+    if (pr.kind === 'coral' || pr.kind === 'cloud') { this.buildBlobProps(pr, spots); return; }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     if (pr.kind === 'mushroom') {
       const stemGeo = new THREE.CylinderGeometry(0.35, 0.5, 2.4, 10); stemGeo.translate(0, 1.2, 0);
@@ -490,6 +495,38 @@ export class World {
       });
       im.castShadow = true; this.add(im);
     }
+  }
+
+  /**
+   * Coral (branching capsules) and ground clouds (puff clusters): one InstancedMesh of a shared part per kind.
+   * Time: O(count × parts)
+   */
+  private buildBlobProps(pr: { kind: string; color: string; color2: string }, spots: { x: number; z: number; s: number; r: number }[]) {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    const coral = pr.kind === 'coral';
+    const geo = coral ? new THREE.CapsuleGeometry(0.16, 1.1, 4, 10) : new THREE.SphereGeometry(1, 18, 12);
+    if (coral) geo.translate(0, 0.7, 0);
+    const mat = toon({ color: pr.color, rim: 0.8, rimColor: pr.color2, emissive: pr.color2, emissiveIntensity: coral ? 0.3 : 0.12, occlude: true });
+    const parts = coral ? 5 : 4;
+    const im = new THREE.InstancedMesh(geo, mat, spots.length * parts);
+    let n = 0;
+    spots.forEach(o => {
+      const y0 = heightAt(o.x, o.z);
+      for (let k = 0; k < parts; k++) {
+        const a = o.r + k * 1.37;
+        if (coral) {
+          // a fan of branches leaning outward from one root
+          m.compose(p.set(o.x, y0 - 0.1, o.z), q.setFromEuler(e.set(k === 0 ? 0 : 0.5 + rand() * 0.3, a, 0)), sc.set(o.s, o.s * (k === 0 ? 1.2 : 0.8 + rand() * 0.4), o.s));
+        } else {
+          const off = k === 0 ? 0 : 0.9 * o.s;
+          m.compose(p.set(o.x + Math.cos(a) * off, y0 + 0.4 * o.s + (k === 0 ? 0.4 * o.s : 0), o.z + Math.sin(a) * off), q.identity(), sc.setScalar(o.s * (k === 0 ? 1.1 : 0.7)));
+        }
+        im.setMatrixAt(n++, m);
+      }
+      this.obstacles.push({ x: o.x, z: o.z, r: (coral ? 0.5 : 1.2) * o.s });
+    });
+    im.castShadow = true; im.receiveShadow = !coral;
+    this.add(im);
   }
 
   /** @param dt seconds @param focus player position. Time: O(clouds) */
