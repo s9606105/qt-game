@@ -18,10 +18,10 @@ export interface SkillDef {
   heal?: number;           // fraction of max HP
   slow?: number;           // seconds of slow applied
   color: string; anim: string;
-  starter?: boolean; tier: 0 | 1 | 2 | 3 | 4;   // drop tier (0 = starter only, 4 = Lv.30+ maps)
+  starter?: boolean; tier: 0 | 1 | 2 | 3 | 4 | 5;   // drop tier (0 = starter only, 4 = Lv.30+ maps, 5 = granted by class advancement, never dropped)
   /** Tier-4 skills pick their weight explicitly: true = two-hand ultimate slot, otherwise a mid slot. */
   ult?: boolean;
-  /** Reserved for class advancement (轉職): which advanced branch this skill will belong to. Unused in v1.6. */
+  /** Class advancement (轉職): only heroes on this branch can learn/see it (tier 5). */
   branch?: string;
 }
 
@@ -46,6 +46,11 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'k_judg', cls: 'knight', name: '天劍審判', icon: '⚔️', desc: '召喚聖劍從天而降，連續轟擊周圍。', kind: 'rain', mp: 40, cd: 20, dmg: 2.2, radius: 8, ticks: 10, color: '#fffbd0', anim: 'Cheer', tier: 3 }),
   S({ id: 'k_sanct', cls: 'knight', name: '聖域結界', icon: '🔆', desc: '展開聖光結界，連續 3 次淨化周圍並回復生命。', kind: 'nova', mp: 30, cd: 10, dmg: 1.7, radius: 7, ticks: 3, heal: 0.12, color: '#fff2a0', anim: 'Spellcast_Raise', tier: 4 }),
   S({ id: 'k_starsword', cls: 'knight', name: '星劍天降', icon: '🗡️', desc: '無數光之劍從天而降，覆蓋超大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 3.0, radius: 10, ticks: 14, color: '#fff8d8', anim: 'Cheer', tier: 4, ult: true }),
+  // 轉職技能
+  S({ id: 'k_aegis', cls: 'knight', branch: 'paladin', name: '聖盾領域', icon: '🛡️', desc: '10 秒內受到的傷害減半、攻擊 +20%，並回復 25% 生命。', kind: 'buff', mp: 35, cd: 16, duration: 10, buff: { def: 0.5, atk: 0.2 }, heal: 0.25, dmg: 1.5, radius: 6, color: '#fff2a0', anim: 'Blocking', tier: 5 }),
+  S({ id: 'k_heaven', cls: 'knight', branch: 'paladin', name: '天堂審判', icon: '👼', desc: '天使之劍從天而降，覆蓋超大範圍。', kind: 'rain', mp: 70, cd: 26, dmg: 3.4, radius: 11, ticks: 16, color: '#fffbe0', anim: 'Cheer', tier: 5, ult: true }),
+  S({ id: 'k_blades', cls: 'knight', branch: 'saint', name: '萬劍歸宗', icon: '⚔️', desc: '劍氣在最多 8 個敵人之間連斬。', kind: 'chain', mp: 30, cd: 6, dmg: 3.0, count: 8, range: 16, color: '#d8f0ff', anim: '1H_Melee_Attack_Slice_Horizontal', tier: 5 }),
+  S({ id: 'k_issen', cls: 'knight', branch: 'saint', name: '一閃', icon: '🌙', desc: '瞬間斬過一直線，對路徑上所有敵人造成巨大傷害。', kind: 'dash', mp: 60, cd: 20, dmg: 9.0, range: 16, radius: 3, color: '#ffffff', anim: '1H_Melee_Attack_Stab', tier: 5, ult: true }),
   // ── 狂戰士 Barbarian ──
   S({ id: 'b_leap', cls: 'barbarian', name: '跳躍重擊', icon: '🦘', desc: '跳向敵人並砸地造成範圍傷害。', kind: 'leap', mp: 12, cd: 5, dmg: 2.0, range: 10, radius: 3.8, color: '#ff9a6b', anim: 'Jump_Full_Short', starter: true, tier: 0 }),
   S({ id: 'b_roar', cls: 'barbarian', name: '戰吼', icon: '📣', desc: '10 秒內攻擊力提升 40%，震退周圍敵人。', kind: 'buff', mp: 15, cd: 14, duration: 10, buff: { atk: 0.4 }, dmg: 0.6, radius: 5, color: '#ff6b6b', anim: 'Cheer', starter: true, tier: 0 }),
@@ -55,6 +60,11 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'b_rage', cls: 'barbarian', name: '狂神降臨', icon: '🔥', desc: '12 秒攻擊力翻倍、移速提升，並爆發火焰。', kind: 'buff', mp: 40, cd: 25, duration: 12, buff: { atk: 1.0, speed: 0.35 }, dmg: 2.5, radius: 6, color: '#ff4040', anim: 'Cheer', tier: 3 }),
   S({ id: 'b_titan', cls: 'barbarian', name: '泰坦踏擊', icon: '🦶', desc: '高高躍起，落地震出巨大衝擊波並緩速。', kind: 'leap', mp: 30, cd: 9, dmg: 4.0, range: 14, radius: 6.5, slow: 3, color: '#ff9a4c', anim: 'Jump_Full_Short', tier: 4 }),
   S({ id: 'b_inferno', cls: 'barbarian', name: '煉獄迴旋', icon: '🌋', desc: '燃起烈焰連轉 8 圈，捲入周圍所有敵人。', kind: 'nova', mp: 60, cd: 24, dmg: 1.9, radius: 7.5, ticks: 8, color: '#ff5a2a', anim: '2H_Melee_Attack_Spinning', tier: 4, ult: true }),
+  // 轉職技能
+  S({ id: 'b_blood', cls: 'barbarian', branch: 'berserker', name: '血怒', icon: '🩸', desc: '12 秒攻擊 +60%、移速 +20%，並震傷周圍。', kind: 'buff', mp: 30, cd: 18, duration: 12, buff: { atk: 0.6, speed: 0.2 }, dmg: 2.0, radius: 5, color: '#ff3a3a', anim: 'Cheer', tier: 5 }),
+  S({ id: 'b_ragnarok', cls: 'barbarian', branch: 'berserker', name: '諸神黃昏', icon: '☄️', desc: '躍向天空，帶著隕石之力砸向目標區域。', kind: 'meteor', mp: 65, cd: 24, dmg: 11, radius: 9, range: 14, color: '#ff6a2a', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
+  S({ id: 'b_command', cls: 'barbarian', branch: 'warlord', name: '號令', icon: '🚩', desc: '12 秒受到傷害 −40%、攻擊 +20%，並擊退周圍敵人。', kind: 'buff', mp: 30, cd: 18, duration: 12, buff: { def: 0.4, atk: 0.2 }, dmg: 1.2, radius: 7, color: '#ffcf6b', anim: 'Cheer', tier: 5 }),
+  S({ id: 'b_rift', cls: 'barbarian', branch: 'warlord', name: '大地崩裂', icon: '🌋', desc: '連續 5 次震裂大地，大範圍傷害並緩速。', kind: 'nova', mp: 65, cd: 24, dmg: 2.4, radius: 9, ticks: 5, slow: 4, color: '#ff9a4c', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
   // ── 魔法師 Mage ──
   S({ id: 'm_fire', cls: 'mage', name: '火球術', icon: '🔥', desc: '發射會爆炸的火球。', kind: 'projectile', mp: 10, cd: 2.5, dmg: 2.0, speed: 20, range: 24, radius: 2.8, color: '#ff8a3c', anim: 'Spellcast_Shoot', starter: true, tier: 0 }),
   S({ id: 'm_frost', cls: 'mage', name: '冰霜新星', icon: '❄️', desc: '冰環擴散，傷害並緩速周圍敵人。', kind: 'nova', mp: 14, cd: 6, dmg: 1.3, radius: 5.5, slow: 3, color: '#9fe7ff', anim: 'Spellcast_Raise', starter: true, tier: 0 }),
@@ -64,6 +74,11 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'm_star', cls: 'mage', name: '星辰風暴', icon: '🌠', desc: '無數星辰墜落，覆蓋大範圍。', kind: 'rain', mp: 45, cd: 22, dmg: 1.8, radius: 9, ticks: 16, color: '#b8a0ff', anim: 'Spellcasting', tier: 3 }),
   S({ id: 'm_blizzard', cls: 'mage', name: '暴風雪', icon: '🌨️', desc: '召喚暴風雪，冰晶持續落下並緩速敵人。', kind: 'rain', mp: 34, cd: 11, dmg: 1.3, radius: 8, ticks: 14, slow: 2, color: '#bfefff', anim: 'Spellcasting', tier: 4 }),
   S({ id: 'm_eclipse', cls: 'mage', name: '月蝕魔砲', icon: '🌑', desc: '凝聚月蝕之力，對目標區域造成毀滅性爆炸。', kind: 'meteor', mp: 65, cd: 24, dmg: 9.0, radius: 8.5, range: 18, color: '#c79bff', anim: 'Spellcast_Long', tier: 4, ult: true }),
+  // 轉職技能
+  S({ id: 'm_prism', cls: 'mage', branch: 'archmage', name: '稜光射線', icon: '🔷', desc: '射出貫穿一切的七彩光束。', kind: 'projectile', mp: 30, cd: 5, dmg: 5.5, speed: 50, range: 34, radius: 1.8, pierce: true, color: '#b8e8ff', anim: 'Spellcast_Shoot', tier: 5 }),
+  S({ id: 'm_cosmos', cls: 'mage', branch: 'archmage', name: '宇宙終焉', icon: '🌌', desc: '撕開星空，無數流星覆蓋超大範圍。', kind: 'rain', mp: 80, cd: 26, dmg: 2.8, radius: 11.5, ticks: 26, color: '#c8a8ff', anim: 'Spellcasting', tier: 5, ult: true }),
+  S({ id: 'm_stop', cls: 'mage', branch: 'chrono', name: '時間凍結', icon: '⏳', desc: '凍結周圍的時間：大範圍傷害並讓敵人緩速 5 秒。', kind: 'nova', mp: 30, cd: 9, dmg: 2.2, radius: 9, slow: 5, color: '#a8fff0', anim: 'Spellcast_Raise', tier: 5 }),
+  S({ id: 'm_rewind', cls: 'mage', branch: 'chrono', name: '逆轉時光', icon: '🔄', desc: '回到幾秒前的自己：回復 60% 生命，10 秒移速 +30%、攻擊 +30%。', kind: 'buff', mp: 60, cd: 28, duration: 10, buff: { speed: 0.3, atk: 0.3 }, heal: 0.6, dmg: 2.0, radius: 7, color: '#8ff0ff', anim: 'Spellcast_Long', tier: 5, ult: true }),
   // ── 遊俠 Rogue ──
   S({ id: 'r_multi', cls: 'rogue', name: '散射箭', icon: '🏹', desc: '扇形射出 5 支箭。', kind: 'projectile', mp: 9, cd: 2.5, dmg: 1.2, count: 5, spread: 0.7, speed: 34, range: 24, radius: 1.0, color: '#b6ff9a', anim: '1H_Ranged_Shoot', starter: true, tier: 0 }),
   S({ id: 'r_roll', cls: 'rogue', name: '翻滾射擊', icon: '💨', desc: '向後翻滾拉開距離並反擊 3 箭。', kind: 'dash', mp: 10, cd: 5, dmg: 1.2, range: -7, radius: 0, count: 3, color: '#9affd8', anim: 'Dodge_Backward', starter: true, tier: 0 }),
@@ -73,6 +88,11 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'r_rain', cls: 'rogue', name: '箭雨', icon: '🌧️', desc: '向天空齊射，箭雨覆蓋大範圍。', kind: 'rain', mp: 40, cd: 20, dmg: 1.6, radius: 8.5, ticks: 20, color: '#d0ffa0', anim: '1H_Ranged_Shooting', tier: 3 }),
   S({ id: 'r_phantom', cls: 'rogue', name: '幻影連射', icon: '🎇', desc: '分身同時射出 9 支追風箭，扇形覆蓋前方。', kind: 'projectile', mp: 26, cd: 6, dmg: 1.7, count: 9, spread: 1.3, speed: 40, range: 28, radius: 1.1, color: '#c8ffd8', anim: '1H_Ranged_Shoot', tier: 4 }),
   S({ id: 'r_meteor', cls: 'rogue', name: '流星箭雨', icon: '💫', desc: '射向天際的一箭化為流星箭雨，長時間轟炸大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 2.3, radius: 9.5, ticks: 24, color: '#e0ffb0', anim: '1H_Ranged_Shooting', tier: 4, ult: true }),
+  // 轉職技能
+  S({ id: 'r_snipe', cls: 'rogue', branch: 'sniper', name: '狙擊', icon: '🎯', desc: '超遠距離的一發貫穿箭，傷害極高。', kind: 'projectile', mp: 28, cd: 5, dmg: 7.5, speed: 75, range: 46, radius: 1.3, pierce: true, color: '#fff8c0', anim: '1H_Ranged_Shoot', tier: 5 }),
+  S({ id: 'r_barrage', cls: 'rogue', branch: 'sniper', name: '彈幕支配', icon: '🎆', desc: '一口氣射出 15 支箭，覆蓋前方半圓。', kind: 'projectile', mp: 60, cd: 22, dmg: 3.0, count: 15, spread: 1.6, speed: 44, range: 30, radius: 1.2, pierce: true, color: '#e8ffb0', anim: '1H_Ranged_Shooting', tier: 5, ult: true }),
+  S({ id: 'r_dance', cls: 'rogue', branch: 'shadow', name: '影舞', icon: '🌀', desc: '化為影子在 6 個敵人之間穿梭斬擊。', kind: 'chain', mp: 28, cd: 6, dmg: 3.2, count: 6, range: 15, color: '#9a7aff', anim: 'Dualwield_Melee_Attack_Stab', tier: 5 }),
+  S({ id: 'r_thousand', cls: 'rogue', branch: 'shadow', name: '千影殺', icon: '🌑', desc: '千道殘影同時出手，斬擊附近 12 個敵人，傷害極高。', kind: 'chain', mp: 60, cd: 22, dmg: 5.0, count: 12, range: 18, color: '#6a4aff', anim: 'Dualwield_Melee_Attack_Stab', tier: 5, ult: true }),
 ];
 
 const basic = (cls: ClassId, o: Partial<SkillDef>): SkillDef => ({ id: `${cls}_basic`, cls, name: '普通攻擊', icon: '✊', desc: '', mp: 0, tier: 0, color: '#ffffff', kind: 'melee', cd: 0.55, dmg: 1, ...o } as SkillDef);
@@ -207,8 +227,29 @@ export function monsterPoolAt(x: number, z: number): string[] {
 }
 
 export const MAX_LEVEL = 50;
-/** Reserved for class advancement (轉職) — not active in v1.6. */
+/** Class advancement (轉職) unlocks at this level, after the trial quest. */
 export const ADVANCE_LEVEL = 30;
+
+/** One advanced class (轉職 branch). Stat multipliers stack on the base class's level growth. */
+export interface AdvanceDef {
+  id: string; cls: ClassId; name: string; icon: string; color: string; desc: string;
+  mult: { hp?: number; mp?: number; atk?: number; def?: number; speed?: number };
+  crit?: number;        // added crit chance (base 12%)
+  lifesteal?: number;   // fraction of damage dealt healed back
+  cdr?: number;         // cooldown reduction fraction
+}
+export const ADVANCES: AdvanceDef[] = [
+  { id: 'paladin', cls: 'knight', name: '聖騎士', icon: '🛡️', color: '#ffe680', desc: '最硬的守護者：生命 +25%、防禦 +40%，技能能補血。', mult: { hp: 0.25, def: 0.4, atk: 0.05 } },
+  { id: 'saint', cls: 'knight', name: '劍聖', icon: '⚔️', color: '#bfe8ff', desc: '極致的劍技：攻擊 +20%、暴擊率 +15%、移速 +5%。', mult: { atk: 0.2, speed: 0.05 }, crit: 0.15 },
+  { id: 'berserker', cls: 'barbarian', name: '狂戰神', icon: '🩸', color: '#ff5a5a', desc: '越打越強：攻擊 +25%，造成傷害的 6% 轉為生命。', mult: { atk: 0.25 }, lifesteal: 0.06 },
+  { id: 'warlord', cls: 'barbarian', name: '戰爭領主', icon: '🚩', color: '#ffcf6b', desc: '戰場的指揮官：生命 +30%、防禦 +30%、攻擊 +10%。', mult: { hp: 0.3, def: 0.3, atk: 0.1 } },
+  { id: 'archmage', cls: 'mage', name: '大賢者', icon: '🔷', color: '#c8a8ff', desc: '純粹的破壞力：攻擊 +25%、魔力 +30%。', mult: { atk: 0.25, mp: 0.3 } },
+  { id: 'chrono', cls: 'mage', name: '時空術士', icon: '⏳', color: '#8ff0ff', desc: '操控時間：技能冷卻 −20%、移速 +10%、生命 +10%。', mult: { speed: 0.1, hp: 0.1 }, cdr: 0.2 },
+  { id: 'sniper', cls: 'rogue', name: '神射手', icon: '🎯', color: '#fff3a0', desc: '一箭必殺：攻擊 +20%、暴擊率 +20%。', mult: { atk: 0.2 }, crit: 0.2 },
+  { id: 'shadow', cls: 'rogue', name: '影舞者', icon: '🌑', color: '#9a7aff', desc: '來去無蹤：移速 +15%、攻擊 +10%、暴擊率 +10%、冷卻 −10%。', mult: { speed: 0.15, atk: 0.1 }, crit: 0.1, cdr: 0.1 },
+];
+export const advanceById = (id: string | null | undefined) => (id ? ADVANCES.find(a => a.id === id) : undefined);
+export const advancesOf = (cls: ClassId) => ADVANCES.filter(a => a.cls === cls);
 /** XP to go from level L to L+1. */
 export const xpToNext = (l: number) => Math.floor(40 * Math.pow(l, 1.55) + 20);
 
