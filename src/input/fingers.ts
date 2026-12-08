@@ -9,6 +9,7 @@
  * (4 ≡ 5) or require a *strong* thumb signal (8 vs 1).
  */
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision';
+import { TUNING } from './tuning';
 
 export type FingerState = 1 | 0 | -1;   // extended / folded / unclear
 export type Sign = 'OPEN' | 'FIST' | 'ONE' | 'TWO' | 'THREE' | 'SIX' | 'EIGHT' | 'THUMB_UP' | 'NONE';
@@ -36,24 +37,26 @@ export function readHand(lm: NormalizedLandmark[]): HandRead {
   const palm = dist(P[0], P[9]) || 1e-3;
   const states: FingerState[] = [];
   const margins: number[] = [];
+  const { extAng: EXT, foldAng: FOLD, thumbAway: TA, eightAway: EA } = TUNING;
+  const TF = TA - 0.2;   // thumb "folded" keeps the default 0.2 hysteresis gap below "extended"
   // Index..pinky: MCP, PIP, DIP, TIP = [5,6,7,8], [9..12], [13..16], [17..20]
   for (const base of [5, 9, 13, 17]) {
     const ang = bend(P[base], P[base + 1], P[base + 3]);          // MCP→PIP vs PIP→TIP
     const reach = dist(P[0], P[base + 3]) / (dist(P[0], P[base + 1]) || 1e-3);
     let s: FingerState = -1;
-    if (ang < 45 && reach > 1.12) s = 1;
-    else if (ang > 70 || reach < 1.0) s = 0;
+    if (ang < EXT && reach > 1.12) s = 1;
+    else if (ang > FOLD || reach < 1.0) s = 0;
     states.push(s);
-    margins.push(s === 1 ? Math.min(1, (45 - ang) / 25) : s === 0 ? Math.min(1, Math.max((ang - 70) / 40, (1.0 - reach) / 0.25)) : 0);
+    margins.push(s === 1 ? Math.min(1, (EXT - ang) / 25) : s === 0 ? Math.min(1, Math.max((ang - FOLD) / 40, (1.0 - reach) / 0.25)) : 0);
   }
   // Thumb: extended = tip clearly away from the index knuckle AND the thumb chain fairly straight.
   const tAway = dist(P[4], P[5]) / palm;
   const tBend = bend(P[2], P[3], P[4]);
   let t: FingerState = -1;
-  if (tAway > 0.62 && tBend < 40) t = 1;
-  else if (tAway < 0.42) t = 0;
+  if (tAway > TA && tBend < 40) t = 1;
+  else if (tAway < TF) t = 0;
   states.unshift(t);
-  margins.unshift(t === 1 ? Math.min(1, (tAway - 0.62) / 0.3) : t === 0 ? Math.min(1, (0.42 - tAway) / 0.2) : 0);
+  margins.unshift(t === 1 ? Math.min(1, (tAway - TA) / 0.3) : t === 0 ? Math.min(1, (TF - tAway) / 0.2) : 0);
 
   const [T, I, M, R, Pk] = states;
   let sign: Sign = 'NONE';
@@ -64,7 +67,7 @@ export function readHand(lm: NormalizedLandmark[]): HandRead {
     const up = T === 1 && P[4].y < P[5].y - palm * 0.35;
     sign = up ? 'THUMB_UP' : 'FIST';
   }
-  else if (is([1, 1, 0, 0, 0]) && tAway > 0.75) sign = 'EIGHT';               // 8 needs a *strong* thumb
+  else if (is([1, 1, 0, 0, 0]) && tAway > EA) sign = 'EIGHT';               // 8 needs a *strong* thumb
   else if (is(['x', 1, 0, 0, 0]) && T !== 1) sign = 'ONE';
   else if (is(['x', 1, 1, 0, 0])) sign = 'TWO';
   else if (is(['x', 1, 1, 1, 0]) || is(['x', 0, 1, 1, 1])) sign = 'THREE';    // both Taiwanese ways of 3

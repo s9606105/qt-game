@@ -146,7 +146,7 @@ export const MAPS: Record<MapId, MapDef> = {
   },
 
   graveyard: {
-    id: 'graveyard', name: '亡靈墓地', subtitle: '亡靈騎士王沉睡之地', recLevel: 'Lv.12+', minLevel: 9, seed: 53,
+    id: 'graveyard', name: '亡靈墓地', subtitle: '亡靈騎士王沉睡之地', recLevel: 'Lv.9–14', minLevel: 9, seed: 53,
     size: 400, playRadius: 160, base: 1.0, amp: 8, hills: 3,
     flats: [{ x: 0, z: 150, r0: 10, r1: 24, h: 2 }, { x: 0, z: -60, r0: 20, r1: 36, h: 2 }, { x: 148, z: -20, r0: 10, r1: 24, h: 2 }],
     lakes: [],

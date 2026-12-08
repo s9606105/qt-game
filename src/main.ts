@@ -10,6 +10,7 @@ import { CLASSES, skillsOf, type ClassId } from './game/data';
 import { Vision } from './input/Vision';
 import { loadModel } from './core/assets';
 import { Tutorial } from './game/Tutorial';
+import { SettingsPanel } from './ui/Settings';
 
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, on = true) => $(id).classList.toggle('hidden', !on);
@@ -18,6 +19,7 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 let game: Game;
 let picked: ClassId = 'knight';
 let continuing = false;
+let settings: SettingsPanel;
 
 async function boot() {
   try {
@@ -27,6 +29,8 @@ async function boot() {
     throw e;
   }
   (window as any).__game = game;   // test/debug hook (used by the automated play-test)
+  settings = new SettingsPanel(game);
+  (window as any).__settings = settings;
   const loop = () => { game.tick(); requestAnimationFrame(loop); };
   loop();
   $('bootText').textContent = '載入角色模型…';
@@ -177,8 +181,19 @@ const pause = (on: boolean) => { if (game.mode !== 'play') return; game.paused =
 $('btnPause').onclick = () => pause(true);
 $('btnResume').onclick = () => pause(false);
 $('btnTitle').onclick = () => { game.save(); location.reload(); };
+$('btnSettings').onclick = () => settings.open('gest', 'pause');
+$('btnTitleSettings').onclick = () => settings.open('gfx', 'title');
+$('btnTitleImport').onclick = () => settings.pickFile();
 $('btnRecal').onclick = async () => { if (!game.vision) { pause(false); return; } show('pause', false); await calibrate(game.vision); game.paused = false; };
 window.addEventListener('keydown', e => {
+  if (e.key === 'F2' && game?.mode === 'play') {
+    e.preventDefault();
+    if (settings.isOpen) settings.close(); else settings.open('gest', game.paused ? 'pause' : 'play');
+    return;
+  }
+  if (e.key === 'Escape' && !$('importConfirm').classList.contains('hidden')) { show('importConfirm', false); return; }
+  if (e.key === 'Escape' && settings?.isOpen) { settings.close(); return; }
+  if (settings?.isOpen) return;   // panel owns the keyboard (sliders use arrow keys)
   if (e.key.toLowerCase() === 'h' && game?.mode === 'play') {
     const open = $('help').classList.contains('hidden');
     show('help', open); show('pause', false); game.paused = open;
@@ -190,6 +205,6 @@ window.addEventListener('keydown', e => {
     else pause(!game.paused);
   }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden && game?.mode === 'play' && !game.paused) pause(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && game?.mode === 'play' && !game.paused && !settings.isOpen) pause(true); });
 
 boot();

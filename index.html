@@ -24,6 +24,7 @@
       <button id="btnNew" class="big">✨ 開始新冒險</button>
       <button id="btnCont" class="big alt hidden">📖 繼續冒險</button>
     </div>
+    <div class="btns small"><button id="btnTitleImport" class="alt">💾 匯入存檔</button><button id="btnTitleSettings" class="alt">⚙️ 設定</button></div>
     <p class="foot">建議使用桌機 Chrome / Edge 與網路攝影機 · 角色模型 CC0 by Kay Lousberg (KayKit)</p>
   </div>
 
@@ -124,8 +125,51 @@
 
   <div id="tutorial" class="hidden"><div id="tutBody"></div><button id="tutSkip" class="alt">跳過教學</button></div>
   <div id="death" class="panel hidden"><h2>💫 倒下了…</h2><p><span id="deathSec">5</span> 秒後在這張地圖的入口復活</p></div>
-  <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnTut" class="alt">🎯 訓練場（重看教學）</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
+  <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnTut" class="alt">🎯 訓練場（重看教學）</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnSettings" class="alt">⚙️ 設定（手勢／存檔／畫質）</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
   <div id="hurtFx"></div>
+
+  <!-- Settings: gesture calibration/debug, save export/import, graphics -->
+  <div id="settings" class="panel hidden" role="dialog" aria-labelledby="setTitle">
+    <h2 id="setTitle">⚙️ 設定 <small>遊戲中按 F2 直接打開手勢除錯</small></h2>
+    <div class="tabs" role="tablist">
+      <button class="tab sel" data-tab="gest" role="tab">🖐 手勢校正</button>
+      <button class="tab" data-tab="save" role="tab">💾 存檔</button>
+      <button class="tab" data-tab="gfx" role="tab">🎨 畫質</button>
+    </div>
+    <div id="tab-gest" class="tabBody">
+      <div class="gdGrid">
+        <div class="gdLive">
+          <div class="gdCamBox"><canvas id="gdCam" width="384" height="288"></canvas><div id="gdNoCam" class="hidden">攝影機未開啟<br><small>選「鏡頭模式」進入遊戲後即可即時測試；門檻可以先調整</small></div></div>
+          <div id="gdHands"></div>
+          <div id="gdFace"></div>
+          <div id="gdLog"></div>
+        </div>
+        <div class="gdTune">
+          <p class="gdHelp">比出手勢，左邊會即時顯示辨識結果與信心值。<b>容易誤判</b>→ 提高該手勢的「信心門檻」或「維持時間」；<b>比了沒反應</b>→ 降低它們。設定會自動存在這個瀏覽器。</p>
+          <div id="gdSliders"></div>
+          <div class="btns"><button id="gdReset" class="alt">↺ 全部恢復預設</button></div>
+        </div>
+      </div>
+    </div>
+    <div id="tab-save" class="tabBody hidden">
+      <p class="gdHelp">把存檔下載成 JSON 檔備份，或在另一台電腦／瀏覽器匯入繼續玩。存檔包含所有職業、任務、寵物與目前位置。</p>
+      <div id="saveInfo" class="saveCard"></div>
+      <div class="btns"><button id="btnExport" class="big">⬇️ 匯出存檔</button><button id="btnImport" class="alt">⬆️ 匯入存檔…</button></div>
+      <p id="saveMsg" class="saveMsg" role="status"></p>
+    </div>
+    <div id="tab-gfx" class="tabBody hidden">
+      <p class="gdHelp">預設「自動」：一律從<b>最高畫質</b>開始，只有持續卡頓時才一步步降低，效能恢復後會再試著調回來。</p>
+      <div id="gfxModes" class="gfxModes"></div>
+      <div id="gfxNow" class="saveCard"></div>
+    </div>
+    <button id="setClose" class="big">完成</button>
+  </div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <div id="importConfirm" class="panel hidden" role="alertdialog" aria-labelledby="impTitle">
+    <h2 id="impTitle">⚠️ 要用這個檔案覆蓋存檔嗎？</h2>
+    <div id="impBody"></div>
+    <div class="btns"><button id="impNo" class="big">取消</button><button id="impYes" class="alt">確定匯入並重新載入</button></div>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

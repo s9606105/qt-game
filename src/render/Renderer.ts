@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
-import { QUALITY } from '../core/quality';
+import { QUALITY, LOW, type QualityPreset } from '../core/quality';
 
 const OutlineShader = {
   uniforms: {
@@ -53,7 +53,8 @@ export class Renderer {
   constructor(public canvas: HTMLCanvasElement) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     r.setPixelRatio(QUALITY.pixelRatio);
-    r.shadowMap.enabled = QUALITY.shadows;
+    // Shadow map stays enabled outside ?q=low so auto quality can toggle the sun's castShadow without a renderer rebuild.
+    r.shadowMap.enabled = !LOW;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.95;
@@ -89,6 +90,13 @@ export class Renderer {
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(w, h);
     this.outline.uniforms.resolution.value.set(s.x, s.y);
+  }
+
+  /** Live quality change (pixel ratio + post). Time: O(1) + render-target reallocation */
+  applyQuality(p: QualityPreset) {
+    this.bloom.enabled = p.bloom;
+    this.smaa.enabled = p.smaa;
+    if (Math.abs(this.renderer.getPixelRatio() - p.pixelRatio) > 1e-3) { this.renderer.setPixelRatio(p.pixelRatio); this.resize(); }
   }
 
   /** @param scene THREE.Scene @param camera THREE.PerspectiveCamera. Time: O(draw calls) */
