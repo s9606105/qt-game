@@ -6,8 +6,8 @@
  * Use case: Game rolls drops with rollItem(); Player sums gearStats(); the backpack UI shows describe()/score().
  *
  * Why rarity is gated by ITEM level (= the monster's level), not by luck alone: the player should "graduate" into
- * better gear by reaching new maps, exactly like the reference games. With today's cap of Lv.50, 神話 (Lv.80) is
- * defined but can never drop yet, and 傳說 only drops from Lv.50 monsters (月影深淵).
+ * better gear by reaching new maps, exactly like the reference games. Since v2.0 (cap Lv.100) every rarity drops:
+ * 傳說 from Lv.50 monsters (月影深淵 onward), 神話 from Lv.80 (冥界幽谷 onward).
  */
 import type { ClassId } from './data';
 
@@ -116,7 +116,9 @@ const newUid = (rng: Rng) => `${Date.now().toString(36)}${(uidN++).toString(36)}
 export function rollItem(ilvl: number, cls: ClassId, minRarity = 0, rng: Rng = Math.random, slot?: Slot, otherCls?: ClassId[]): Item {
   const L = Math.max(1, Math.min(MAX_ILVL, Math.round(ilvl)));
   const top = maxRarityAt(L);
-  const lo = Math.min(minRarity, top);
+  // Only the three best unlocked tiers drop (v2.0): like Diablo / 天堂M, deeper maps stop dropping junk, so the
+  // newest tier becomes a realistic find instead of a 0.12 % lottery. At Lv.80+: 英雄 80 %, 傳說 16 %, 神話 4 %.
+  const lo = Math.min(Math.max(minRarity, top - 2), top);
   let rarity = lo;
   const pool = RARITIES.map((r, i) => (i >= lo && i <= top ? r.weight : 0));
   let x = rng() * pool.reduce((a, b) => a + b, 0);
@@ -185,16 +187,18 @@ export function statBound(k: StatKey, L: number, rarity: number) {
 
 /**
  * Rarity a player at level L typically wears: the best tier that drops commonly on their maps.
- * (普通 → 高級 from Lv.5 → 稀有 from Lv.15 (boss drops) → half 稀有 / half 英雄 from Lv.30 → 英雄 at Lv.50.)
+ * (普通 → 高級 from Lv.5 → 稀有 from Lv.15 (boss drops) → half 稀有 / half 英雄 from Lv.30 → 英雄 at Lv.50 →
+ * half 英雄 / half 傳說 from Lv.80. Deliberately conservative: 傳說 / 神話 and enhancement are what make you feel strong.)
  */
 function typicalRarityMult(L: number) {
   if (L < 5) return RARITIES[0].mult;
   if (L < 15) return RARITIES[1].mult;
   if (L < 30) return RARITIES[2].mult;
   if (L < 50) return (RARITIES[2].mult + RARITIES[3].mult) / 2;
-  return RARITIES[3].mult;
+  if (L < 80) return RARITIES[3].mult;
+  return (RARITIES[3].mult + RARITIES[4].mult) / 2;
 }
-function typicalAffixes(L: number) { return L < 5 ? 0 : L < 15 ? 1 : L < 30 ? 2 : L < 50 ? 2.5 : 3; }
+function typicalAffixes(L: number) { return L < 5 ? 0 : L < 15 ? 1 : L < 30 ? 2 : L < 50 ? 2.5 : L < 80 ? 3 : 3.5; }
 
 /**
  * Expected flat ATK / DEF / HP from a full set of typical gear at hero level L (item level L − 2, no enhancement,

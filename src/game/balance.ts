@@ -1,6 +1,6 @@
 /**
  * MODULE: balance
- * Purpose: Derive the Lv.1–50 leveling table from the game's own data (XP curve, monsters, maps, quests, class
+ * Purpose: Derive the Lv.1–MAX_LEVEL leveling table from the game's own data (XP curve, monsters, maps, quests, class
  *          stats) and flag gaps: levels with no fitting map, grind walls, kill-count spikes, map gates that
  *          don't match their monsters, XP outliers and monsters that are too deadly for their level.
  * Use case: `npm run balance` (scripts/balance.mjs) prints the report, writes docs/balance.md, and fails on errors,
@@ -179,7 +179,7 @@ export function checkBalance(rows: Row[]): Issue[] {
 export function toMarkdown(rows: Row[], issues: Issue[]) {
   const n = (x: number) => x.toLocaleString('en-US');
   const errs = issues.filter(i => i.level === 'error'), warns = issues.filter(i => i.level === 'warn');
-  const head = `# Lv.1–50 平衡表
+  const head = `# Lv.1–${MAX_LEVEL} 平衡表
 
 > 由 \`npm run balance\` 從遊戲資料自動產生（請勿手動編輯）。改了怪物、地圖、任務或經驗曲線後重新執行即可。
 

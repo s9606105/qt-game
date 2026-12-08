@@ -6,7 +6,8 @@
  */
 
 export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine'
-  | 'coralbay' | 'volcano' | 'skycity' | 'abyss';
+  | 'coralbay' | 'volcano' | 'skycity' | 'abyss'
+  | 'dunes' | 'jungle' | 'crystal' | 'underworld' | 'heaven';
 
 export interface Seg { a: [number, number]; b: [number, number]; }
 export interface Flat { x: number; z: number; r0: number; r1: number; h: number; }
@@ -351,9 +352,9 @@ export const MAPS: Record<MapId, MapDef> = {
   abyss: {
     id: 'abyss', name: '月影深淵', subtitle: '月蝕女王沉睡的世界盡頭', recLevel: 'Lv.48–50', minLevel: 45, seed: 167,
     size: 400, playRadius: 158, base: 2, amp: 10, hills: 5,
-    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 26, r1: 44, h: 3 }],
+    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 26, r1: 44, h: 3 }, { x: 0, z: -148, r0: 10, r1: 24, h: 3 }],
     lakes: [{ x: -75, z: 40, r: 22 }, { x: 75, z: 40, r: 22 }, { x: 0, z: 60, r: 14 }],
-    paths: [P(0, 150, 20, 60), P(20, 60, 0, -60)],
+    paths: [P(0, 150, 20, 60), P(20, 60, 0, -60), P(0, -60, 0, -150)],
     palette: { grassA: '#5a4a8a', grassB: '#6a58a0', grassDark: '#3a2f60', path: '#8a7ab8', plaza: '#9a8ac8', rock: '#4a3f70', bladeBase: '#3a2e68', bladeTip: '#b89aff' },
     sky: { top: '#0a0420', mid: '#3a1a6a', bottom: '#a050c0', fog: '#3a2a62', fogNear: 60, fogFar: 250, hemi: '#c8b4ff', ground: '#4a3a78', sun: 1.5 },
     foliage: { trees: 100, cluster: 0.2, sakura: 0.3, leaf: '#8a6aff', leafHue: [0.74, 0.55, 0.55], rocks: 160, flowers: 1600, petals: false, bareTrees: 0.4, particles: 'moon',
@@ -368,9 +369,166 @@ export const MAPS: Record<MapId, MapDef> = {
     ],
     maxMonsters: 15,
     bosses: [{ id: 'boss_moon', x: 0, z: -60, label: '月蝕祭壇' }],
-    portals: [{ id: 'south', x: 0, z: 150, to: 'skycity', toPortal: 'north', label: '→ 雲上天空城' }],
+    portals: [
+      { id: 'south', x: 0, z: 150, to: 'skycity', toPortal: 'north', label: '→ 雲上天空城' },
+      { id: 'north', x: 0, z: -150, to: 'dunes', toPortal: 'south', label: '→ 黃金沙丘' },
+    ],
     npcs: [
       { id: 'miko', name: '月見', title: '月之巫女', model: 'Mage', x: -12, z: 134, yaw: 2.4, idle: '月亮被吃掉的那天，封印就鬆動了……' },
+    ],
+    start: [0, 138],
+  },
+
+  // ── v2.0: Lv.50 → 100. Same layout rule as 月影深淵: arrive in the south, boss arena in the middle-north,
+  //    next map through the north gate. Each map has its own palette, particles and props so it reads at a glance.
+  dunes: {
+    id: 'dunes', name: '黃金沙丘', subtitle: '法老沉睡的沙之王國', recLevel: 'Lv.50–60', minLevel: 50, seed: 181,
+    size: 420, playRadius: 166, base: 2, amp: 14, hills: 6,
+    flats: [{ x: 0, z: 152, r0: 10, r1: 24, h: 3 }, { x: 0, z: -70, r0: 26, r1: 44, h: 4 }, { x: 0, z: -152, r0: 10, r1: 24, h: 4 }],
+    lakes: [{ x: 70, z: 40, r: 16 }],
+    paths: [P(0, 154, -20, 50), P(-20, 50, 0, -70), P(0, -70, 0, -154)],
+    palette: { grassA: '#e8c88a', grassB: '#f0d49a', grassDark: '#c8a068', path: '#d8b070', plaza: '#f0dcb0', rock: '#b89068', bladeBase: '#a88850', bladeTip: '#ffe8a0' },
+    sky: { top: '#3a8aff', mid: '#a8d8ff', bottom: '#ffe0b0', fog: '#f0d8b0', fogNear: 80, fogFar: 300, hemi: '#fff0d0', ground: '#d8b880', sun: 2.6 },
+    foliage: { trees: 30, cluster: 0.4, sakura: 0, leaf: '#8ac85a', leafHue: [0.25, 0.5, 0.45], rocks: 220, flowers: 300, petals: false, bareTrees: 0.6, particles: 'ember',
+      flowerColors: ['#ffd06a', '#ff8a4a'],
+      props: [{ kind: 'crystal', count: 90, color: '#c89a5a', color2: '#ffe27a' }] },
+    water: { deep: '#2ab8c8', light: '#b8fff0' },
+    ruins: [{ x: 0, z: -70, n: 16, glow: '#ffd36b' }, { x: -80, z: 60, n: 8, glow: '#ffe8a0' }],
+    spawnOrigin: [0, 152],
+    bands: [
+      { d: 90, pool: ['slime_sand', 'crab_scorp', 'fox_sand'] },
+      { d: 190, pool: ['fox_sand', 'skel_mummy', 'ghost_mirage', 'crab_scorp'] },
+      { d: 1e9, pool: ['skel_mummy', 'ghost_mirage', 'golem_sand'] },
+    ],
+    maxMonsters: 15,
+    bosses: [{ id: 'boss_pharaoh', x: 0, z: -70, label: '黃金金字塔' }],
+    portals: [
+      { id: 'south', x: 0, z: 154, to: 'abyss', toPortal: 'north', label: '→ 月影深淵' },
+      { id: 'north', x: 0, z: -154, to: 'jungle', toPortal: 'south', label: '→ 翡翠密林' },
+    ],
+    npcs: [
+      { id: 'merchant', name: '莎拉', title: '沙漠商人', model: 'Rogue_Hooded', x: 14, z: 140, yaw: -2.6, idle: '金字塔裡的寶物？想都別想，法老的詛咒可不是開玩笑的。' },
+    ],
+    start: [0, 142],
+  },
+
+  jungle: {
+    id: 'jungle', name: '翡翠密林', subtitle: '古樹之王守護的原始森林', recLevel: 'Lv.60–70', minLevel: 58, seed: 193,
+    size: 420, playRadius: 166, base: 2, amp: 12, hills: 7,
+    flats: [{ x: 0, z: 152, r0: 10, r1: 24, h: 3 }, { x: 0, z: -70, r0: 26, r1: 44, h: 3 }, { x: 0, z: -152, r0: 10, r1: 24, h: 3 }],
+    lakes: [{ x: -80, z: 30, r: 20 }, { x: 85, z: -30, r: 16 }],
+    paths: [P(0, 154, 25, 60), P(25, 60, 0, -70), P(0, -70, 0, -154)],
+    palette: { grassA: '#3aa85a', grassB: '#4ac06a', grassDark: '#1e6a3a', path: '#8a7a4a', plaza: '#a8a070', rock: '#5a6a5a', bladeBase: '#1e5a2a', bladeTip: '#9aff6a' },
+    sky: { top: '#2a7a6a', mid: '#8ad8b0', bottom: '#e0ffd0', fog: '#7ac89a', fogNear: 50, fogFar: 220, hemi: '#d0ffe0', ground: '#3a8a4a', sun: 2.0 },
+    foliage: { trees: 260, cluster: 0.6, sakura: 0, leaf: '#3ac85a', leafHue: [0.33, 0.6, 0.45], rocks: 80, flowers: 1800, petals: false, particles: 'spore',
+      flowerColors: ['#ff6aa8', '#ffe36b', '#7affff'],
+      props: [{ kind: 'mushroom', count: 80, color: '#ff8a4a', color2: '#fff0a8' }] },
+    water: { deep: '#1a6a5a', light: '#7affc8' },
+    ruins: [{ x: 0, z: -70, n: 12, glow: '#7aff9a' }],
+    spawnOrigin: [0, 152],
+    bands: [
+      { d: 90, pool: ['mush_jungle', 'slime_vine', 'fox_leaf'] },
+      { d: 190, pool: ['fox_leaf', 'ghost_firefly', 'sheep_moss', 'slime_vine'] },
+      { d: 1e9, pool: ['ghost_firefly', 'sheep_moss', 'golem_moss'] },
+    ],
+    maxMonsters: 15,
+    bosses: [{ id: 'boss_treant', x: 0, z: -70, label: '古樹之心' }],
+    portals: [
+      { id: 'south', x: 0, z: 154, to: 'dunes', toPortal: 'north', label: '→ 黃金沙丘' },
+      { id: 'north', x: 0, z: -154, to: 'crystal', toPortal: 'south', label: '→ 水晶洞窟' },
+    ],
+    npcs: [
+      { id: 'ranger', name: '綠葉', title: '精靈獵人', model: 'Rogue_Hooded', x: -14, z: 140, yaw: 2.6, idle: '古樹王以前很溫柔的……是黑暗的力量讓它發狂了。' },
+    ],
+    start: [0, 142],
+  },
+
+  crystal: {
+    id: 'crystal', name: '水晶洞窟', subtitle: '閃耀著七彩光芒的地底世界', recLevel: 'Lv.70–80', minLevel: 68, seed: 211,
+    size: 400, playRadius: 158, base: 2, amp: 16, hills: 8,
+    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 26, r1: 44, h: 3 }, { x: 0, z: -148, r0: 10, r1: 24, h: 3 }],
+    lakes: [{ x: 70, z: 50, r: 20 }, { x: -70, z: -10, r: 18 }],
+    paths: [P(0, 150, -15, 50), P(-15, 50, 0, -60), P(0, -60, 0, -150)],
+    palette: { grassA: '#4a5a8a', grassB: '#5a6aa0', grassDark: '#2a3460', path: '#8a9ac8', plaza: '#a8b8e0', rock: '#3a4070', bladeBase: '#2a3468', bladeTip: '#8ae8ff' },
+    sky: { top: '#0a1030', mid: '#2a3a7a', bottom: '#7a9aff', fog: '#2a3a6a', fogNear: 50, fogFar: 230, hemi: '#c0d8ff', ground: '#3a4a7a', sun: 1.6 },
+    foliage: { trees: 40, cluster: 0.2, sakura: 0, leaf: '#8ab8ff', leafHue: [0.6, 0.6, 0.6], rocks: 200, flowers: 900, petals: false, bareTrees: 0.8, particles: 'star',
+      flowerColors: ['#8ae8ff', '#d08aff', '#ffffff'],
+      props: [{ kind: 'crystal', count: 220, color: '#5a7aff', color2: '#c8f0ff' }, { kind: 'crystal', count: 80, color: '#8a4aff', color2: '#ff9af0' }] },
+    water: { deep: '#1a2a8a', light: '#8ae8ff' },
+    ruins: [{ x: 0, z: -60, n: 14, glow: '#8ae8ff' }],
+    spawnOrigin: [0, 148],
+    bands: [
+      { d: 90, pool: ['slime_crystal', 'crab_crystal', 'ghost_prism'] },
+      { d: 180, pool: ['ghost_prism', 'skel_miner', 'mush_glow', 'crab_crystal'] },
+      { d: 1e9, pool: ['skel_miner', 'mush_glow', 'golem_crystal'] },
+    ],
+    maxMonsters: 15,
+    bosses: [{ id: 'boss_crystal', x: 0, z: -60, label: '水晶王座' }],
+    portals: [
+      { id: 'south', x: 0, z: 150, to: 'jungle', toPortal: 'north', label: '→ 翡翠密林' },
+      { id: 'north', x: 0, z: -150, to: 'underworld', toPortal: 'south', label: '→ 冥界幽谷' },
+    ],
+    npcs: [
+      { id: 'miner', name: '鐵錘', title: '老礦工', model: 'Barbarian', x: 14, z: 136, yaw: -2.6, idle: '這裡的水晶會吸收魔力，越深處的怪物越強。' },
+    ],
+    start: [0, 138],
+  },
+
+  underworld: {
+    id: 'underworld', name: '冥界幽谷', subtitle: '亡魂徘徊的冥河彼岸', recLevel: 'Lv.80–90', minLevel: 78, seed: 223,
+    size: 400, playRadius: 158, base: 2, amp: 12, hills: 6,
+    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 26, r1: 44, h: 3 }, { x: 0, z: -148, r0: 10, r1: 24, h: 3 }],
+    lakes: [{ x: -60, z: 60, r: 24 }, { x: 70, z: 0, r: 22 }, { x: -40, z: -100, r: 14 }],
+    paths: [P(0, 150, 10, 60), P(10, 60, 0, -60), P(0, -60, 0, -150)],
+    palette: { grassA: '#3a2a3a', grassB: '#4a3048', grassDark: '#20141e', path: '#6a4a5a', plaza: '#7a5a6a', rock: '#2a1e2a', bladeBase: '#2a1a28', bladeTip: '#ff5a7a' },
+    sky: { top: '#0a0208', mid: '#3a0a20', bottom: '#8a2a4a', fog: '#2a0a1a', fogNear: 45, fogFar: 220, hemi: '#ffb0c8', ground: '#3a1a2a', sun: 1.3 },
+    foliage: { trees: 80, cluster: 0.2, sakura: 0, leaf: '#6a2a4a', leafHue: [0.92, 0.5, 0.35], rocks: 220, flowers: 700, petals: false, bareTrees: 0.9, particles: 'ember',
+      flowerColors: ['#ff3a5a', '#7affc8'],
+      props: [{ kind: 'crystal', count: 120, color: '#2a1a2a', color2: '#7affc8' }] },
+    water: { deep: '#0a3a2a', light: '#7affc8' },
+    ruins: [{ x: 0, z: -60, n: 18, glow: '#7affc8' }],
+    spawnOrigin: [0, 148],
+    bands: [
+      { d: 90, pool: ['skel_dark', 'ghost_soul', 'fox_hell'] },
+      { d: 180, pool: ['fox_hell', 'slime_dark', 'skel_lich', 'ghost_soul'] },
+      { d: 1e9, pool: ['slime_dark', 'skel_lich', 'golem_bone'] },
+    ],
+    maxMonsters: 16,
+    bosses: [{ id: 'boss_hades', x: 0, z: -60, label: '冥王殿' }],
+    portals: [
+      { id: 'south', x: 0, z: 150, to: 'crystal', toPortal: 'north', label: '→ 水晶洞窟' },
+      { id: 'north', x: 0, z: -150, to: 'heaven', toPortal: 'south', label: '→ 天界神殿' },
+    ],
+    npcs: [
+      { id: 'ferry', name: '卡戎', title: '冥河擺渡人', model: 'Mage', x: -14, z: 136, yaw: 2.6, idle: '活人來到冥界？……有意思。冥王可不會讓你輕易過去。' },
+    ],
+    start: [0, 138],
+  },
+
+  heaven: {
+    id: 'heaven', name: '天界神殿', subtitle: '世界誕生之地・最終試煉', recLevel: 'Lv.90–100', minLevel: 88, seed: 239,
+    size: 400, playRadius: 158, base: 2, amp: 8, hills: 4,
+    flats: [{ x: 0, z: 148, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 28, r1: 46, h: 3 }],
+    lakes: [{ x: -80, z: 20, r: 22 }, { x: 80, z: 20, r: 22 }],
+    paths: [P(0, 150, 0, -60)],
+    palette: { grassA: '#d8d0ff', grassB: '#ffe8c8', grassDark: '#a8a0d8', path: '#ffd27a', plaza: '#fff2c8', rock: '#b8b0d8', bladeBase: '#9a90d0', bladeTip: '#fff4d0' },
+    sky: { top: '#5a9aff', mid: '#c8e0ff', bottom: '#fff0d0', fog: '#d8e4ff', fogNear: 90, fogFar: 320, hemi: '#ffffff', ground: '#e8e8f8', sun: 2.8 },
+    foliage: { trees: 60, cluster: 0.1, sakura: 0.5, leaf: '#ffffff', leafHue: [0.15, 0.3, 0.9], rocks: 40, flowers: 2000, petals: true, particles: 'feather',
+      flowerColors: ['#ffffff', '#ffe27a', '#8ae0ff'],
+      props: [{ kind: 'cloud', count: 90, color: '#ffffff', color2: '#ffe8b0' }] },
+    water: { deep: '#8ad8ff', light: '#ffffff' },
+    ruins: [{ x: 0, z: -60, n: 20, glow: '#ffe27a' }, { x: 0, z: 60, n: 10, glow: '#ffffff' }],
+    spawnOrigin: [0, 148],
+    bands: [
+      { d: 90, pool: ['sheep_angel', 'slime_holy', 'fox_celest'] },
+      { d: 170, pool: ['fox_celest', 'ghost_seraph', 'skel_valk', 'slime_holy'] },
+      { d: 1e9, pool: ['ghost_seraph', 'skel_valk', 'golem_titan'] },
+    ],
+    maxMonsters: 16,
+    bosses: [{ id: 'boss_goddess', x: 0, z: -60, label: '創世祭壇' }],
+    portals: [{ id: 'south', x: 0, z: 150, to: 'underworld', toPortal: 'north', label: '→ 冥界幽谷' }],
+    npcs: [
+      { id: 'angel', name: '艾爾', title: '守門天使', model: 'Knight', x: 14, z: 136, yaw: -2.6, idle: '這裡是一切的起點，也是一切的終點。' },
     ],
     start: [0, 138],
   },

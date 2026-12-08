@@ -50,7 +50,7 @@ export const petById = (id: string) => PETS.find(p => p.id === id);
 /** Which pet an egg dropped by this monster hatches into. */
 export const petForMonster = (monsterId: string) => PETS.find(p => p.egg?.includes(monsterId));
 
-export const PET_MAX_LEVEL = 50;
+export const PET_MAX_LEVEL = 100;
 /** Evolution stages: size and accessory change at these levels. */
 export const PET_EVOLVE = [20, 40];
 /** Share of the hero's XP that the pet also gains (not taken away from the hero). */
@@ -60,7 +60,8 @@ export const EGG_CHANCE = 0.012;
 export const petStage = (level: number) => (level >= PET_EVOLVE[1] ? 2 : level >= PET_EVOLVE[0] ? 1 : 0);
 /**
  * Pet attack damage. Scales with the hero's attack so a freshly hatched pet is still useful at any hero level,
- * and with its own level so raising it matters: 20% of hero ATK at Lv.1 → 50% at Lv.50 (Boss pets ×1.3).
+ * and with its own level so raising it matters: 20% of hero ATK at Lv.1 → 49% at Lv.50 → 64% at Lv.100 (Boss pets ×1.3).
+ * Growth halves after Lv.50 so a maxed pet stays a helper, not a second hero.
  * Time: O(1)
  */
-export const petAtk = (def: PetDef, level: number, heroAtk: number) => Math.round(heroAtk * (0.2 + 0.006 * (level - 1)) * (def.boss ? 1.3 : 1));
+export const petAtk = (def: PetDef, level: number, heroAtk: number) => Math.round(heroAtk * (0.2 + 0.006 * (Math.min(level, 50) - 1) + 0.003 * Math.max(0, level - 50)) * (def.boss ? 1.3 : 1));

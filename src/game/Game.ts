@@ -27,7 +27,7 @@ import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
 import { AutoQuality, PRESETS } from '../core/quality';
 import { rollItem, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
-import { BOSS_ULTS, ultScale, ultDuration, type UltDef } from './bossUlts';
+import { BOSS_ULTS, ultScale, ultDuration, type Zone, type UltDef } from './bossUlts';
 import type { Tutorial } from './Tutorial';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
@@ -254,6 +254,7 @@ export class Game implements MonsterHost, PetHost {
     for (const pr of this.projectiles) this.vfx.remove(pr.obj);
     this.projectiles = [];
     this.later = []; this.buffer = null; this.knockV.set(0, 0, 0);
+    this.hud.ultClear(); this.ultDebug = null;
     for (const n of this.npcs) n.dispose(this.world.scene);
     this.npcs = []; this.closeDialog(); this.dismissed.clear();
     if (this.world.def !== def) this.world.load(def);
@@ -966,8 +967,11 @@ export class Game implements MonsterHost, PetHost {
     let safe: THREE.Vector3 | null = null;
     const at = (a: 'boss' | 'player') => (a === 'boss' ? origin.clone() : new THREE.Vector3(p.pos.x, heightAt(p.pos.x, p.pos.z), p.pos.z));
 
-    for (const z of u.zones) {
-      const t = u.warn + (z.delay ?? 0);
+    // A delayed zone (second wave) is only drawn once its delay has passed, anchored where the hero is *then*, and
+    // always gets the full warning time. Drawing every wave at cast time (v1.9) stacked overlapping red areas —
+    // e.g. a donut and its inner circle made the whole arena red — so the hero couldn't read which part comes first.
+    const build = (z: Zone) => {
+      const t = u.warn;
       if (z.t === 'circle') {
         const c = at(z.at);
         this.vfx.ultZone(disc(z.r), ring(z.r - 0.25, z.r), c, 0, t, red, 'radial');
@@ -1019,7 +1023,9 @@ export class Game implements MonsterHost, PetHost {
           const a = Math.random() * Math.PI * 2, d = near ? 6 + Math.random() * 4 : 5 + Math.random() * (z.r - 9);
           const c = near ? new THREE.Vector3(p.pos.x + Math.cos(a) * d, 0, p.pos.z + Math.sin(a) * d) : new THREE.Vector3(origin.x + Math.cos(a) * d, 0, origin.z + Math.sin(a) * d);
           const fromBoss = Math.hypot(c.x - origin.x, c.z - origin.z);
-          if (fromBoss > z.r - z.safeR - 1 || fromBoss < 3.5 || safes.some(s => s.distanceTo(c) < z.safeR * 2.5)) continue;
+          // never centred on the hero: standing still must never be the answer to an arena ult
+          const fromHero = Math.hypot(c.x - p.pos.x, c.z - p.pos.z);
+          if (fromBoss > z.r - z.safeR - 1 || fromBoss < 3.5 || fromHero < z.safeR + 2.5 || safes.some(s => s.distanceTo(c) < z.safeR * 2.5)) continue;
           c.y = heightAt(c.x, c.z); safes.push(c); i++;
         }
         this.vfx.ultZone(disc(z.r), ring(z.r - 0.3, z.r), origin, 0, t, red, 'radial');
@@ -1033,16 +1039,22 @@ export class Game implements MonsterHost, PetHost {
             const c = i === 0 ? at('player') : this.playerSpot(z.spread * 0.5);
             c.y = heightAt(c.x, c.z);
             this.vfx.ultZone(disc(z.r), ring(z.r - 0.25, z.r), c, 0, u.warn, red, 'radial');
-            this.later.push({ at: this.now + u.warn, fn: () => { if (m.alive) this.ultLand(m, u, c, z.r, inC(c, z.r - 0.2), (u.pct * scale) / z.n); } });
+            this.later.push({ at: this.now + u.warn, fn: () => { if (m.alive) this.ultLand(m, u, c, z.r, inC(c, z.r - 0.2), (u.pct * scale * (z.share ?? 1)) / z.n); } });
           } });
         }
       }
+      // one landing per wave: several spokes / lanes of the same zone hit at most once
+      for (const [wt, tests] of waves) {
+        this.later.push({ at: this.now + wt, fn: () => { if (m.alive) this.ultLand(m, u, origin, 6, tests.some(f => f()), u.pct * scale * (z.share ?? 1)); } });
+      }
+      waves.clear();
+    };
+    for (const z of u.zones) {
+      if (!z.delay) build(z);
+      else this.later.push({ at: this.now + z.delay, fn: () => { if (m.alive && !this.player.dead) build(z); } });
     }
     if (u.zones.length > 1 || u.zones.some(z => z.t === 'rain')) safe = null;
     this.ultDebug = { boss: m.def.id, kind, safe, scale };
-    for (const [t, tests] of waves) {
-      this.later.push({ at: this.now + t, fn: () => { if (m.alive) this.ultLand(m, u, origin, 6, tests.some(f => f()), u.pct * scale); } });
-    }
     this.hud.ultWarn(kind, `${u.icon} ${m.def.name}「${u.name}」`, u.hint, u.warn, scale < 1 ? `等級壓制：傷害 ×${scale.toFixed(2)}` : '');
     return ultDuration(u) + 0.2;
   }
@@ -1553,7 +1565,7 @@ export class Game implements MonsterHost, PetHost {
     } else if (kind === 'scroll') {
       const s = skillById(skillId!);
       // other-class scrolls wear that class's colour so the "rare" drop reads at a glance
-      const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a', '#ff7ad8'][s.tier];
+      const tierCol = s.cls !== this.player.cls ? CLASSES[s.cls].color : ['#ffffff', '#7fd4ff', '#c08bff', '#ffcf4a', '#ff7ad8', '#ffffff', '#ff5a5a'][s.tier];
       const body = new THREE.Mesh(this.scrollGeo, toon({ color: '#fff4d8', emissive: tierCol, emissiveIntensity: 0.5, rim: 0.8, rimColor: tierCol }));
       body.rotation.z = Math.PI / 2;
       const ribbon = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.05, 6, 16), toon({ color: tierCol, emissive: tierCol, emissiveIntensity: 1 }));
