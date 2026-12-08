@@ -5,7 +5,7 @@
  */
 import './style.css';
 import { Game } from './game/Game';
-import { Player } from './game/Player';
+import { localStore } from './game/Save';
 import { CLASSES, skillsOf, type ClassId } from './game/data';
 import { Vision } from './input/Vision';
 import { loadModel } from './core/assets';
@@ -35,7 +35,7 @@ async function boot() {
   await game.preview(picked);
   show('boot', false);
   show('title');
-  if (Player.loadSave()) show('btnCont');
+  if (localStore.load()) show('btnCont');
 }
 
 function buildClassCards() {
@@ -55,8 +55,8 @@ function buildClassCards() {
 
 $('btnNew').onclick = () => { continuing = false; show('title', false); show('classSel'); buildClassCards(); };
 $('btnCont').onclick = async () => {
-  const s = Player.loadSave()!;
-  continuing = true; picked = s.cls;
+  const s = localStore.load()!;
+  continuing = true; picked = s.player.cls;
   await game.preview(picked);
   show('title', false); show('ctrlSel');
 };
@@ -160,10 +160,13 @@ $('helpClose').onclick = () => { show('help', false); game.paused = false; };
 $('btnHelp').onclick = () => { show('help'); game.paused = true; };
 $('btnBook').onclick = () => { const p = game.player; if (game.hud.skillBookOpen) game.hud.closeSkillBook(); else game.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped); };
 $('sbClose').onclick = () => game.hud.closeSkillBook();
+const toggleLog = () => { if (game.hud.questLogOpen) game.hud.questLog(null); else game.openQuestLog(); };
+$('btnLog').onclick = toggleLog; $('btnLog2').onclick = toggleLog;
+$('qlClose').onclick = () => game.hud.questLog(null);
 const pause = (on: boolean) => { if (game.mode !== 'play') return; game.paused = on; show('pause', on); };
 $('btnPause').onclick = () => pause(true);
 $('btnResume').onclick = () => pause(false);
-$('btnTitle').onclick = () => { game.player.save(); location.reload(); };
+$('btnTitle').onclick = () => { game.save(); location.reload(); };
 $('btnRecal').onclick = async () => { if (!game.vision) { pause(false); return; } show('pause', false); await calibrate(game.vision); game.paused = false; };
 window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'h' && game?.mode === 'play') {
@@ -173,6 +176,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (!$('help').classList.contains('hidden')) { show('help', false); game.paused = false; }
     else if (game.hud.skillBookOpen) game.hud.closeSkillBook();
+    else if (game.hud.questLogOpen) game.hud.questLog(null);
     else pause(!game.paused);
   }
 });

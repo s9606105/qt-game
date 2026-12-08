@@ -1,18 +1,18 @@
 /**
  * MODULE: Player
  * Purpose: Hero state — class stats with level growth, learned/equipped skills, cooldowns, buffs, persistence.
- * Use case: Owned by Game; serialisable to localStorage so progress survives reloads.
+ * Use case: Owned by Game; Game.snapshot() serialises it through Save.ts.
  */
 import * as THREE from 'three';
 import { CLASSES, skillsOf, xpToNext, MAX_LEVEL, type ClassId, type ClassDef, type SkillDef, skillById, weightOf, SLOT_BINDINGS } from './data';
 import { instantiate, Animator } from '../core/assets';
 
-const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '1H_Sword', '2H_Sword',
+export const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shield', 'Round_Shield', 'Spike_Shield', '1H_Sword', '2H_Sword',
   '1H_Axe_Offhand', 'Barbarian_Round_Shield', '1H_Axe', '2H_Axe', 'Mug', 'Spellbook', 'Spellbook_open', '1H_Wand', '2H_Staff',
   'Knife_Offhand', '1H_Crossbow', '2H_Crossbow', 'Knife', 'Throwable'];
 
-export interface SaveData { cls: ClassId; level: number; xp: number; learned: Record<string, number>; equipped: (string | null)[]; potions: number; quest: number; kills: number; }
-const SAVE_KEY = 'qt-gesture-rpg-save-v1';
+/** Player part of the save (see Save.ts for the full versioned format). */
+export interface SaveData { cls: ClassId; level: number; xp: number; learned: Record<string, number>; equipped: (string | null)[]; potions: number; kills: number; }
 
 export interface Buff { id: string; icon: string; until: number; atk?: number; def?: number; speed?: number; }
 
@@ -32,7 +32,7 @@ export class Player {
   vel = new THREE.Vector3();
   dodgeUntil = 0; invulnUntil = 0; dodgeReady = 0; actionUntil = 0; cancelAt = 0;
   dead = false;
-  quest = 0; kills = 0;
+  kills = 0;
 
   constructor(public cls: ClassId) {
     this.def = CLASSES[cls];
@@ -107,16 +107,6 @@ export class Player {
     return true;
   }
 
-  save() {
-    const d: SaveData = { cls: this.cls, level: this.level, xp: this.xp, learned: this.learned, equipped: this.equipped, potions: this.potions, quest: this.quest, kills: this.kills };
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch { /* private mode: progress is session-only */ }
-  }
-
-  static loadSave(): SaveData | null {
-    try { const s = localStorage.getItem(SAVE_KEY); return s ? JSON.parse(s) : null; } catch { return null; }
-  }
-  static clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ } }
-
   applySave(d: SaveData) {
     this.level = d.level; this.xp = d.xp; this.learned = { ...this.learned, ...d.learned };
     // v1 saves had 4 slots with no weight rules → re-seat everything that was equipped.
@@ -124,7 +114,7 @@ export class Player {
     const prev = (d.equipped ?? []).filter((x): x is string => !!x && !!this.learned[x]);
     if (d.equipped?.length === 5) d.equipped.forEach((id, i) => { if (id && this.learned[id] && Player.fits(id, i)) this.equipped[i] = id; });
     else prev.forEach(id => this.autoEquip(id));
-    this.potions = d.potions; this.quest = d.quest ?? 0; this.kills = d.kills ?? 0;
+    this.potions = d.potions; this.kills = d.kills ?? 0;
     this.hp = this.maxHp; this.mp = this.maxMp;
   }
 }

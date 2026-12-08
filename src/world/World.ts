@@ -1,56 +1,101 @@
 /**
  * MODULE: World
- * Purpose: Builds the open-world scenery: sky dome, sun + shadow rig, terrain, lakes, GPU grass, sakura & round trees,
- *          rocks, flowers, a chibi village, toon clouds and drifting cherry-blossom petals.
- * Use case: Constructed once at boot; update(dt, focus) drives wind/water/petal animation and the shadow frustum.
+ * Purpose: Builds one map's scenery from its MapDef: terrain, lakes, GPU grass, trees, rocks, flowers, village, ruins,
+ *          portals, clouds and petals. Sky dome, lights and fog persist and are re-tinted per map.
+ * Use case: `load(def)` swaps maps — the previous map's GPU resources (geometry, materials, baked texture) are disposed
+ *           first, so memory stays flat no matter how many times the player travels (README §6).
  */
 import * as THREE from 'three';
 import { toon } from '../render/toon';
 import { QUALITY } from '../core/quality';
-import { rand, simplex2 } from '../core/noise';
-import {
-  buildTerrainMesh, bakeTerrainTexture, heightAt, normalAt, pathDistance, LAKES, WORLD_SIZE, WORLD_HALF, PLAY_RADIUS, WATER_LEVEL,
-} from './terrain';
+import { seeded, simplex2 } from '../core/noise';
+import { buildTerrainMesh, bakeTerrainTexture, heightAt, normalAt, pathDistance, setTerrain, WATER_LEVEL } from './terrain';
+import type { MapDef, Portal } from './maps';
+
+// Why a module-level rng swapped per load: every map is generated from its own seed so a revisit looks identical
+// (same trees, same rocks) without caching any geometry.
+let rand = seeded(1);
 
 export interface Obstacle { x: number; z: number; r: number; }
 
 export class World {
   scene = new THREE.Scene();
   sun: THREE.DirectionalLight;
+  hemi: THREE.HemisphereLight;
   obstacles: Obstacle[] = [];
+  def!: MapDef;
+  /** Everything owned by the current map; disposed as a unit on unload. */
+  private content = new THREE.Group();
   private time = { value: 0 };
   private focus = { value: new THREE.Vector3() };
-  private terrainTex: THREE.DataTexture;
-  private petals!: THREE.Points;
+  private terrainTex: THREE.DataTexture | null = null;
   private clouds = new THREE.Group();
+  private skyMat!: THREE.ShaderMaterial;
+  private portalFx: { p: Portal; g: THREE.Group }[] = [];
+  crystal: THREE.Mesh | null = null;
 
   constructor() {
     const s = this.scene;
     s.fog = new THREE.Fog(new THREE.Color('#cfe6ff'), 120, 380);
-    this.terrainTex = bakeTerrainTexture();
-
     // Lights: warm key sun + cool sky fill gives the classic anime two-tone.
-    s.add(new THREE.HemisphereLight('#e5f3ff', '#8cc46c', 0.95));
+    this.hemi = new THREE.HemisphereLight('#e5f3ff', '#8cc46c', 0.95);
+    s.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff1d6', 2.4);
-    this.sun.position.set(-45, 90, -60);
     this.sun.castShadow = QUALITY.shadows;
     this.sun.shadow.mapSize.set(QUALITY.shadowMap, QUALITY.shadowMap);
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260;
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.04;
     s.add(this.sun, this.sun.target);
-
     this.buildSky();
-    s.add(buildTerrainMesh(toon({ vertexColors: true, rim: 0 })));
+    s.add(this.content);
+  }
+
+  /**
+   * Replace the current map. Synchronous CPU generation (~100–400 ms on desktop); caller shows a fade meanwhile.
+   * @param def MapDef
+   * Time: O(size^2 + foliage)
+   */
+  load(def: MapDef) {
+    this.unload();
+    this.def = def;
+    setTerrain(def);
+    rand = seeded(def.seed * 7919);
+    const k = def.sky;
+    (this.scene.fog as THREE.Fog).color.set(k.fog); (this.scene.fog as THREE.Fog).near = k.fogNear; (this.scene.fog as THREE.Fog).far = k.fogFar;
+    this.hemi.color.set(k.hemi); this.hemi.groundColor.set(k.ground);
+    this.sun.intensity = k.sun;
+    this.skyMat.uniforms.top.value.set(k.top); this.skyMat.uniforms.mid.value.set(k.mid); this.skyMat.uniforms.bottom.value.set(k.bottom);
+    this.terrainTex = bakeTerrainTexture();
+    this.add(buildTerrainMesh(toon({ vertexColors: true, rim: 0 })));
     this.buildWater();
     this.buildGrass();
     this.buildTrees();
     this.buildRocksAndFlowers();
-    this.buildVillage();
-    this.buildLandmarks();
+    if (def.village) this.buildVillage();
+    for (const r of def.ruins ?? []) this.buildRuins(r.x, r.z, r.n, r.glow);
+    this.buildPortals();
     this.buildClouds();
-    this.buildPetals();
+    if (def.foliage.petals) this.buildPetals();
   }
+
+  /** Free every GPU resource the map created. Shared assets (toon ramp, glTF models) are not owned here. Time: O(objects) */
+  unload() {
+    const disposeMat = (m: THREE.Material) => m.dispose();
+    this.content.traverse((o: any) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(disposeMat);
+      if (o.isInstancedMesh) o.dispose();
+    });
+    this.content.clear();
+    this.clouds = new THREE.Group();
+    this.terrainTex?.dispose(); this.terrainTex = null;
+    this.obstacles = [];
+    this.portalFx = [];
+    this.crystal = null;
+  }
+
+  private add(...o: THREE.Object3D[]) { this.content.add(...o); }
 
   private buildSky() {
     const geo = new THREE.SphereGeometry(900, 32, 16);
@@ -65,6 +110,7 @@ export class World {
     });
     const sky = new THREE.Mesh(geo, mat);
     sky.frustumCulled = false; sky.renderOrder = -1;
+    this.skyMat = mat;
     this.scene.add(sky);
   }
 
@@ -96,10 +142,10 @@ export class World {
     });
     (mat as any).userData.time = true;
     mat.uniforms.uTime = this.time as any;
-    for (const l of LAKES) {
+    for (const l of this.def.lakes) {
       const m = new THREE.Mesh(new THREE.CircleGeometry(l.r * 1.3, 64), mat);
       m.rotation.x = -Math.PI / 2; m.position.set(l.x, WATER_LEVEL, l.z);
-      this.scene.add(m);
+      this.add(m);
     }
   }
 
@@ -120,7 +166,8 @@ export class World {
     const mat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, fog: true,
       uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-        uTime: { value: 0 }, uFocus: { value: new THREE.Vector3() }, uTerrain: { value: null }, uR: { value: R }, uWorld: { value: WORLD_SIZE },
+        uTime: { value: 0 }, uFocus: { value: new THREE.Vector3() }, uTerrain: { value: null }, uR: { value: R }, uWorld: { value: this.def.size },
+        uBase: { value: new THREE.Color(this.def.palette.bladeBase) }, uTip: { value: new THREE.Color(this.def.palette.bladeTip) },
         uSunDir: { value: new THREE.Vector3(0.5, 0.75, 0.35).normalize() },
       }]),
       vertexShader: `
@@ -149,12 +196,13 @@ export class World {
           #include <fog_vertex>
         }`,
       fragmentShader: `
+        uniform vec3 uBase; uniform vec3 uTip;
         varying float vH; varying float vVar; varying float vFade;
         #include <common>
         #include <fog_pars_fragment>
         void main(){
-          vec3 base = mix(vec3(0.26,0.52,0.22), vec3(0.40,0.64,0.25), vVar);
-          vec3 tip = mix(vec3(0.58,0.80,0.33), vec3(0.74,0.86,0.40), vVar);
+          vec3 base = uBase * (0.85 + 0.3 * vVar);
+          vec3 tip = uTip * (0.9 + 0.2 * vVar);
           vec3 c = mix(base, tip, smoothstep(0.1, 1.0, vH));
           gl_FragColor = vec4(c, 1.0);
           #include <fog_fragment>
@@ -166,40 +214,46 @@ export class World {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.name = 'grass';
-    this.scene.add(mesh);
+    this.add(mesh);
   }
 
   private canPlace(x: number, z: number, minSlope = 0.82) {
     const h = heightAt(x, z);
-    return h > 0.6 && normalAt(x, z).y > minSlope && pathDistance(x, z) > 5 && Math.hypot(x, z) < PLAY_RADIUS + 20 && Math.hypot(x, z) > 26;
+    const d = this.def, r = Math.hypot(x, z);
+    if (d.village ? r < 26 : d.flats.some(f => Math.hypot(x - f.x, z - f.z) < f.r0 + 4)) return false;
+    if (d.portals.some(p => Math.hypot(x - p.x, z - p.z) < 10) || d.npcs.some(n => Math.hypot(x - n.x, z - n.z) < 4)) return false;
+    return h > 0.6 && normalAt(x, z).y > minSlope && pathDistance(x, z) > 5 && r < d.playRadius + 20;
   }
 
   private buildTrees() {
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.45, 3.2, 8); trunkGeo.translate(0, 1.6, 0);
     const blobGeo = new THREE.IcosahedronGeometry(1, 2);
     const trunkMat = toon({ color: '#8a5a44', rim: 0.2, occlude: true });
+    const F = this.def.foliage, S = this.def.size;
     const sakuraMat = toon({ color: '#ffb7d0', rim: 0.5, rimColor: '#fff0f6', occlude: true });
-    const greenMat = toon({ color: '#6cc46a', rim: 0.35, rimColor: '#f4ffd8', occlude: true });
-    const trees: { x: number; z: number; s: number; sakura: boolean }[] = [];
-    for (let i = 0; i < 2600 && trees.length < 900; i++) {
-      const x = (rand() - 0.5) * WORLD_SIZE * 0.92, z = (rand() - 0.5) * WORLD_SIZE * 0.92;
+    const greenMat = toon({ color: F.leaf, rim: 0.35, rimColor: '#f4ffd8', occlude: true });
+    const trees: { x: number; z: number; s: number; sakura: boolean; bare: boolean }[] = [];
+    for (let i = 0; i < F.trees * 3 && trees.length < F.trees; i++) {
+      const x = (rand() - 0.5) * S * 0.92, z = (rand() - 0.5) * S * 0.92;
       // forests cluster where low-frequency noise is high -> readable groves & open meadows
-      const dens = simplex2(x * 0.012 + 3, z * 0.012 - 7);
-      if (dens < 0.15 && rand() > 0.08) continue;
+      const dens = simplex2(x * 0.012 + 3 + this.def.seed, z * 0.012 - 7);
+      if (dens < F.cluster && rand() > 0.08) continue;
       if (!this.canPlace(x, z)) continue;
-      const sakura = Math.hypot(x, z) < 90 ? rand() < 0.55 : rand() < 0.22;
-      trees.push({ x, z, s: 0.8 + rand() * 0.7, sakura });
+      trees.push({ x, z, s: 0.8 + rand() * 0.7, sakura: rand() < F.sakura, bare: rand() < (F.bareTrees ?? 0) });
     }
-    // village ring of sakura for a strong first impression
-    for (let a = 0; a < 14; a++) {
-      const ang = (a / 14) * Math.PI * 2 + 0.2, r = 30 + rand() * 6;
-      const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
-      if (pathDistance(x, z) > 5) trees.push({ x, z, s: 1.1 + rand() * 0.3, sakura: true });
+    if (this.def.village) {
+      // village ring of sakura for a strong first impression
+      for (let a = 0; a < 14; a++) {
+        const ang = (a / 14) * Math.PI * 2 + 0.2, r = 30 + rand() * 6;
+        const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
+        if (pathDistance(x, z) > 5 && this.canPlace(x, z, 0.5)) trees.push({ x, z, s: 1.1 + rand() * 0.3, sakura: true, bare: false });
+      }
     }
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
-    const nSak = trees.filter(t => t.sakura).length;
-    const sak = new THREE.InstancedMesh(blobGeo, sakuraMat, nSak * 5);
-    const grn = new THREE.InstancedMesh(blobGeo, greenMat, (trees.length - nSak) * 5);
+    const nSak = trees.filter(t => t.sakura && !t.bare).length, nGrn = trees.filter(t => !t.sakura && !t.bare).length;
+    const sak = new THREE.InstancedMesh(blobGeo, sakuraMat, Math.max(1, nSak * 5));
+    const grn = new THREE.InstancedMesh(blobGeo, greenMat, Math.max(1, nGrn * 5));
+    sak.count = nSak * 5; grn.count = nGrn * 5;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     let is = 0, ig = 0;
     const col = new THREE.Color();
@@ -208,44 +262,48 @@ export class World {
       m.compose(p.set(t.x, y, t.z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * 6.28), sc.setScalar(t.s));
       trunks.setMatrixAt(i, m);
       const blobs = [[0, 3.9, 0, 1.9], [1.2, 3.4, 0.3, 1.3], [-1.1, 3.5, -0.4, 1.35], [0.2, 3.5, 1.1, 1.25], [-0.2, 4.8, -0.2, 1.3]];
+      if (t.bare) { this.obstacles.push({ x: t.x, z: t.z, r: 0.7 * t.s }); return; }
       for (const b of blobs) {
         m.compose(p.set(t.x + b[0] * t.s, y + b[1] * t.s, t.z + b[2] * t.s), q.identity(), sc.setScalar(b[3] * t.s * (0.9 + rand() * 0.2)));
         if (t.sakura) { sak.setMatrixAt(is, m); sak.setColorAt(is, col.setHSL(0.94 + rand() * 0.03, 0.85, 0.82 + rand() * 0.08)); is++; }
-        else { grn.setMatrixAt(ig, m); grn.setColorAt(ig, col.setHSL(0.28 + rand() * 0.06, 0.5, 0.5 + rand() * 0.1)); ig++; }
+        else { const [hh, ss, ll] = F.leafHue; grn.setMatrixAt(ig, m); grn.setColorAt(ig, col.setHSL(hh + rand() * 0.06, ss, ll + rand() * 0.1)); ig++; }
       }
       this.obstacles.push({ x: t.x, z: t.z, r: 0.7 * t.s });
     });
-    for (const im of [trunks, sak, grn]) { im.castShadow = true; im.receiveShadow = true; this.scene.add(im); }
+    for (const im of [trunks, sak, grn]) { im.castShadow = true; im.receiveShadow = true; this.add(im); }
   }
 
   private buildRocksAndFlowers() {
     const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-    const rocks = new THREE.InstancedMesh(rockGeo, toon({ color: '#b8b3c9', rim: 0.3, occlude: true }), 260);
+    const F = this.def.foliage, S = this.def.size;
+    const rocks = new THREE.InstancedMesh(rockGeo, toon({ color: '#b8b3c9', rim: 0.3, occlude: true }), F.rocks);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     let n = 0;
-    while (n < 260) {
-      const x = (rand() - 0.5) * WORLD_SIZE * 0.9, z = (rand() - 0.5) * WORLD_SIZE * 0.9;
+    for (let tries = 0; n < F.rocks && tries < F.rocks * 20; tries++) {
+      const x = (rand() - 0.5) * S * 0.9, z = (rand() - 0.5) * S * 0.9;
       if (!this.canPlace(x, z, 0.7)) continue;
       const s = 0.4 + rand() * rand() * 2.2;
       m.compose(p.set(x, heightAt(x, z) + s * 0.2, z), q.setFromEuler(e.set(rand(), rand() * 6, rand())), sc.set(s * (1 + rand() * 0.5), s * 0.7, s));
       rocks.setMatrixAt(n++, m);
       if (s > 1) this.obstacles.push({ x, z, r: s * 0.9 });
     }
+    rocks.count = n;
     rocks.castShadow = rocks.receiveShadow = true;
-    this.scene.add(rocks);
+    this.add(rocks);
 
     // Flowers: tiny emissive-tinted petals so meadows sparkle under bloom.
     const fGeo = new THREE.IcosahedronGeometry(0.16, 0);
-    const flowers = new THREE.InstancedMesh(fGeo, toon({ color: '#ffffff', rim: 0.2 }), 6000);
+    const flowers = new THREE.InstancedMesh(fGeo, toon({ color: '#ffffff', rim: 0.2 }), F.flowers);
     const palette = ['#ffffff', '#ffd1e8', '#fff28a', '#c6b5ff', '#ff9ec7', '#a5e3ff'].map(c => new THREE.Color(c));
     n = 0;
-    while (n < 6000) {
-      const x = (rand() - 0.5) * WORLD_SIZE * 0.85, z = (rand() - 0.5) * WORLD_SIZE * 0.85;
+    for (let tries = 0; n < F.flowers && tries < F.flowers * 30; tries++) {
+      const x = (rand() - 0.5) * S * 0.85, z = (rand() - 0.5) * S * 0.85;
       if (simplex2(x * 0.05, z * 0.05) < 0.25 || !this.canPlace(x, z)) continue;
       m.compose(p.set(x, heightAt(x, z) + 0.35, z), q.identity(), sc.setScalar(0.8 + rand() * 0.6));
       flowers.setMatrixAt(n, m); flowers.setColorAt(n, palette[Math.floor(rand() * palette.length)]); n++;
     }
-    this.scene.add(flowers);
+    flowers.count = n;
+    this.add(flowers);
   }
 
   private buildVillage() {
@@ -281,7 +339,7 @@ export class World {
     const postMat = toon({ color: '#7a5a48' });
     const lampMat = toon({ color: '#fff0c0', emissive: '#ffc46b', emissiveIntensity: 3 });
     for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2, r = 20;
+      const a = (i / 10) * Math.PI * 2 + 0.31, r = 20;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 2.6, 6), postMat);
       post.position.set(x, heightAt(x, z) + 1.3, z);
@@ -290,32 +348,54 @@ export class World {
       g.add(post, lamp);
     }
     g.traverse((o: any) => { if (o.isMesh) o.castShadow = true; });
-    this.scene.add(g);
+    this.add(g);
     this.crystal = crystal;
   }
-  crystal!: THREE.Mesh;
 
-  /** Visual anchors for the two boss arenas so players can see goals from afar. */
-  private buildLandmarks() {
+  /** Visual anchor for a boss arena so players can see the goal from afar. */
+  private buildRuins(cx: number, cz: number, n: number, glow: string) {
     const stone = toon({ color: '#c9c2d8', rim: 0.3, occlude: true });
-    const ruins = (cx: number, cz: number, n: number, glow: string) => {
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2, r = 16;
-        const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
-        const h = 2.2 + (i % 3) * 1.3;
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, h, 8), stone);
-        pillar.position.set(x, heightAt(x, z) + h / 2 - 0.3, z); pillar.rotation.y = a;
-        pillar.castShadow = pillar.receiveShadow = true;
-        this.scene.add(pillar);
-        this.obstacles.push({ x, z, r: 0.8 });
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, r = 16;
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      const h = 2.2 + (i % 3) * 1.3;
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, h, 8), stone);
+      pillar.position.set(x, heightAt(x, z) + h / 2 - 0.3, z); pillar.rotation.y = a;
+      pillar.castShadow = pillar.receiveShadow = true;
+      this.add(pillar);
+      this.obstacles.push({ x, z, r: 0.8 });
+    }
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 60, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: glow, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
+    beacon.position.set(cx, heightAt(cx, cz) + 30, cz);
+    this.add(beacon);
+  }
+
+  /** Swirling torii-like gate: two posts, a glowing disc and a light column visible across the map. */
+  private buildPortals() {
+    const post = toon({ color: '#ff8fb1', rim: 0.5, occlude: true });
+    for (const p of this.def.portals) {
+      const g = new THREE.Group();
+      const y = heightAt(p.x, p.z);
+      const face = Math.atan2(-p.x, -p.z);   // gate faces the map centre
+      for (const sx of [-1, 1]) {
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 5, 10), post);
+        c.position.set(sx * 2.4, 2.5, 0); g.add(c);
       }
-      const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 60, 12, 1, true),
-        new THREE.MeshBasicMaterial({ color: glow, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
-      beacon.position.set(cx, heightAt(cx, cz) + 30, cz);
-      this.scene.add(beacon);
-    };
-    ruins(150, -95, 9, '#7fffd4');
-    ruins(-150, 175, 11, '#c08bff');
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.45, 0.6), post); beam.position.y = 5.1; g.add(beam);
+      const beam2 = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.3, 0.45), post); beam2.position.y = 4.3; g.add(beam2);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.2, 40), new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#bfe9ff').multiplyScalar(1.6), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      }));
+      disc.position.y = 2.3; disc.name = 'disc'; g.add(disc);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 40, 12, 1, true),
+        new THREE.MeshBasicMaterial({ color: '#9fe3ff', transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+      col.position.y = 20; g.add(col);
+      g.position.set(p.x, y, p.z); g.rotation.y = face;
+      this.add(g);
+      this.portalFx.push({ p, g });
+      for (const sx of [-1, 1]) this.obstacles.push({ x: p.x + Math.cos(face) * sx * 2.4, z: p.z - Math.sin(face) * sx * 2.4, r: 0.4 });
+    }
   }
 
   private buildClouds() {
@@ -330,12 +410,12 @@ export class World {
         b.scale.setScalar(3 + rand() * 3); b.scale.y *= 0.7;
         c.add(b);
       }
-      const a = rand() * Math.PI * 2, r = 120 + rand() * 260;
+      const a = rand() * Math.PI * 2, r = 60 + rand() * this.def.size * 0.6;
       c.position.set(Math.cos(a) * r, 70 + rand() * 40, Math.sin(a) * r);
       c.userData.speed = 0.6 + rand();
       this.clouds.add(c);
     }
-    this.scene.add(this.clouds);
+    this.add(this.clouds);
   }
 
   private buildPetals() {
@@ -357,9 +437,9 @@ export class World {
       fragmentShader: `varying float vS; void main(){ vec2 c = gl_PointCoord - 0.5; c.x *= 1.7; float d = length(c); if (d > 0.5) discard;
           gl_FragColor = vec4(mix(vec3(1.0,0.55,0.72), vec3(1.0,0.75,0.86), vS), 0.85 * smoothstep(0.5, 0.3, d)); }`,
     });
-    this.petals = new THREE.Points(geo, mat);
-    this.petals.frustumCulled = false;
-    this.scene.add(this.petals);
+    const petals = new THREE.Points(geo, mat);
+    petals.frustumCulled = false;
+    this.add(petals);
   }
 
   /** @param dt seconds @param focus player position. Time: O(clouds) */
@@ -372,8 +452,10 @@ export class World {
     // Sun sits behind the default camera so the hero's lit side faces the player.
     this.sun.position.set(fx - 45, focus.y + 90, fz - 60);
     this.sun.target.position.set(fx, focus.y, fz);
-    this.crystal.rotation.y += dt; this.crystal.position.y = 4.2 + Math.sin(this.time.value * 2) * 0.25;
-    for (const c of this.clouds.children) { c.position.x += c.userData.speed * dt; if (c.position.x > 420) c.position.x = -420; }
+    if (this.crystal) { this.crystal.rotation.y += dt; this.crystal.position.y = 4.2 + Math.sin(this.time.value * 2) * 0.25; }
+    const lim = this.def ? this.def.size * 0.7 : 420;
+    for (const c of this.clouds.children) { c.position.x += c.userData.speed * dt; if (c.position.x > lim) c.position.x = -lim; }
+    for (const { g } of this.portalFx) { const d = g.getObjectByName('disc')!; d.rotation.z += dt * 1.5; d.scale.setScalar(1 + Math.sin(this.time.value * 3) * 0.05); }
   }
 
   /** Simple circle-vs-circle push-out against static props. Time: O(obstacles) — fine at <1.5k */
@@ -384,8 +466,7 @@ export class World {
       const d2 = dx * dx + dz * dz;
       if (d2 < min * min && d2 > 1e-6) { const d = Math.sqrt(d2); p.x = o.x + (dx / d) * min; p.z = o.z + (dz / d) * min; }
     }
-    const r = Math.hypot(p.x, p.z);
-    if (r > PLAY_RADIUS) { p.x *= PLAY_RADIUS / r; p.z *= PLAY_RADIUS / r; }
-    void WORLD_HALF;
+    const r = Math.hypot(p.x, p.z), R = this.def.playRadius;
+    if (r > R) { p.x *= R / r; p.z *= R / r; }
   }
 }

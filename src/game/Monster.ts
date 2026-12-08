@@ -25,6 +25,7 @@ const eyeGeo = new THREE.SphereGeometry(0.13, 16, 12);
 const shineGeo = new THREE.SphereGeometry(0.05, 8, 6);
 const cheekGeo = new THREE.CircleGeometry(0.12, 16);
 const eyeMat = toon({ color: '#2a1b3d', rim: 0 });
+const SHARED_GEO = new Set<THREE.BufferGeometry>([slimeBodyGeo, eyeGeo, shineGeo, cheekGeo]);
 const shineMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 const cheekMat = new THREE.MeshBasicMaterial({ color: '#ff7fa8', transparent: true, opacity: 0.7, depthWrite: false });
 const crownMat = toon({ color: '#ffd84a', emissive: '#ffb800', emissiveIntensity: 0.6, rim: 0.6 });
@@ -267,8 +268,20 @@ export class Monster {
     this.pos.x += dir.x * k; this.pos.z += dir.z * k;
   }
 
+  /**
+   * Free per-instance GPU resources. Shared glTF geometry/textures stay cached; what each clone owns is freed:
+   * hit-flash material copies, procedural slime parts, and the skeleton's bone texture (WebGL keeps one per
+   * SkinnedMesh skeleton until skeleton.dispose() — without this every travel leaked ~1 texture per skeleton).
+   * Time: O(meshes)
+   */
   dispose(scene: THREE.Scene) {
     scene.remove(this.root);
     this.anim?.mixer.stopAllAction();
+    if (this.anim) this.anim.mixer.uncacheRoot(this.model);
+    this.model?.traverse((o: any) => {
+      if (o.isSkinnedMesh) o.skeleton?.dispose();
+      else if (o.isMesh && !SHARED_GEO.has(o.geometry)) o.geometry.dispose();
+      if (o.userData?.ownMat) o.material.dispose();
+    });
   }
 }

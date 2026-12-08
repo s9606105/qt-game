@@ -158,3 +158,33 @@ h2 { margin: 0; font-size: 30px; color: #fff; text-shadow: 0 3px 0 var(--lav), 0
 body.hurt #hurtFx { animation: hurt .4s; }
 @keyframes hurt { 0% { box-shadow: inset 0 0 140px rgba(255,40,80,.65); } 100% { box-shadow: inset 0 0 140px rgba(255,40,80,0); } }
 @media (max-width: 1100px) { #quest { right: 16px; top: 250px; } }
+
+/* ── v1.3: maps, NPC dialogue, quest log ── */
+#mapName { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: rgba(255,255,255,.85); border: 3px solid #fff; border-radius: 999px; padding: 4px 16px; font-weight: 800; font-size: 14px; color: var(--ink); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
+#mapName small { opacity: .6; margin-left: 6px; font-weight: 700; }
+.qh { display: flex; justify-content: space-between; align-items: center; }
+.qh button { font-size: 11px; padding: 2px 10px; }
+#questText .qt { font-weight: 800; margin: 2px 0; }
+#questText .qo { font-size: 13px; } #questText .qo.ok { color: #3bb273; text-decoration: line-through; opacity: .75; }
+#dialog { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); width: min(620px, 92vw); z-index: 14; background: rgba(255,250,253,.97); border: 4px solid #fff; border-radius: 22px; padding: 14px 20px; box-shadow: 0 12px 36px rgba(80,50,120,.3); pointer-events: auto; }
+#dialog .dn b { font-size: 18px; color: var(--pink); } #dialog .dn small { margin-left: 8px; opacity: .6; font-weight: 700; }
+#dialog .dn .tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; margin-left: 8px; background: #fff1c2; color: #b07a00; font-weight: 800; }
+#dialog .dn .tag.side { background: #dff2ff; color: #2d7fb8; }
+#dlgText { font-size: 16px; line-height: 1.7; margin: 8px 0 10px; min-height: 2em; }
+#dlgText .obj { font-size: 13px; opacity: .8; margin-top: 4px; }
+#dlgOpts { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+#dlgOpts button { font-size: 14px; padding: 8px 16px; }
+#dlgOpts button .g { font-size: 12px; opacity: .7; margin-left: 6px; }
+.npcTag { position: absolute; left: 0; top: 0; text-align: center; font-weight: 800; font-size: 13px; color: #fff; text-shadow: 0 1px 3px rgba(60,30,80,.8); white-space: nowrap; }
+.npcTag .mk { display: block; font-size: 30px; line-height: 1; animation: bob 1.2s ease-in-out infinite; }
+.npcTag .mk.main { color: #ffd23f; } .npcTag .mk.side { color: #6fd0ff; } .npcTag .mk.ready { color: #7dff9a; } .npcTag .mk.lock { color: #ccc; font-size: 22px; }
+.npcTag small { display: block; font-size: 11px; opacity: .85; }
+.npcTag.portal { color: #e9fbff; font-size: 15px; } 
+#qlBody { text-align: left; display: grid; gap: 10px; min-width: min(520px, 86vw); margin-bottom: 14px; }
+#qlBody .q { background: #fff; border-radius: 16px; padding: 10px 14px; border: 3px solid #f2e8ff; cursor: pointer; }
+#qlBody .q.tr { border-color: var(--pink); }
+#qlBody .q h4 { margin: 0 0 4px; } #qlBody .q h4 .tag { font-size: 11px; padding: 1px 8px; border-radius: 999px; margin-right: 6px; background: #fff1c2; color: #b07a00; } #qlBody .q h4 .tag.side { background: #dff2ff; color: #2d7fb8; }
+#qlBody .q div { font-size: 13px; } #qlBody .q div.ok { color: #3bb273; text-decoration: line-through; }
+#qlBody .empty { opacity: .6; text-align: center; }
+#fade { position: fixed; inset: 0; background: #fff6fb; opacity: 0; pointer-events: none; z-index: 40; transition: opacity .35s ease; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800; color: var(--ink); }
+#fade.on { opacity: 1; pointer-events: auto; }
