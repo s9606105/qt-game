@@ -148,12 +148,79 @@ export class HUD {
     if (b) { $('#bossName').textContent = b.name; $('#bossFill').style.width = `${(b.hp / b.max) * 100}%`; }
   }
 
-  quest(text: string, dir: number | null, dist: number | null) {
-    $('#questText').innerHTML = text;
+  quest(kind: string, text: string, dir: number | null, dist: number | null) {
+    $('#questKind').textContent = kind;
+    const qt = $('#questText');
+    if (qt.innerHTML !== text) qt.innerHTML = text;
     const a = $('#questArrow');
     a.style.display = dir === null ? 'none' : 'block';
     if (dir !== null) a.style.transform = `rotate(${dir}rad)`;
     $('#questDist').textContent = dist === null ? '' : `${Math.round(dist)} m`;
+  }
+
+  setMapName(name: string, sub: string) { $('#mapName').innerHTML = `${name}<small>${sub}</small>`; }
+
+  /** Fade to white while a map is generated; resolves once the screen is covered. */
+  fade(on: boolean, text = '') {
+    const f = $('#fade'); f.textContent = text; f.classList.toggle('on', on);
+    return new Promise<void>(r => setTimeout(r, on ? 380 : 0));
+  }
+
+  // ── NPC dialogue ──
+  dialogOpen = false;
+  onDialogPick: ((i: number) => void) | null = null;
+  /** @param opts labels; index i is chosen with 比 (i+1) / key (i+1) / click */
+  dialog(d: { name: string; title: string; tag?: { text: string; side: boolean }; html: string; opts: string[] } | null) {
+    const el = $('#dialog');
+    this.dialogOpen = !!d;
+    el.classList.toggle('hidden', !d);
+    if (!d) return;
+    $('#dlgName').textContent = d.name;
+    $('#dlgTitle').innerHTML = d.title + (d.tag ? `<span class="tag${d.tag.side ? ' side' : ''}">${d.tag.text}</span>` : '');
+    $('#dlgText').innerHTML = d.html;
+    const box = $('#dlgOpts'); box.innerHTML = '';
+    const signs = ['☝️ 比 1', '✌️ 比 2'];
+    d.opts.forEach((o, i) => {
+      const b = document.createElement('button'); if (i > 0) b.className = 'alt';
+      b.innerHTML = `${o}<span class="g">${signs[i] ?? ''} / ${i + 1}</span>`;
+      b.onclick = () => this.onDialogPick?.(i);
+      box.appendChild(b);
+    });
+  }
+
+  /** NPC/portal labels with quest markers. Time: O(items) */
+  private tags = new Map<string, HTMLElement>();
+  worldTags(items: { id: string; pos: THREE.Vector3; html: string; cls: string }[], camera: THREE.Camera) {
+    const seen = new Set<string>(), v = new THREE.Vector3();
+    for (const it of items) {
+      v.copy(it.pos).project(camera);
+      if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+      seen.add(it.id);
+      let el = this.tags.get(it.id);
+      if (!el) { el = document.createElement('div'); this.labelLayer.appendChild(el); this.tags.set(it.id, el); }
+      el.className = `npcTag ${it.cls}`;
+      if (el.dataset.h !== it.html) { el.innerHTML = it.html; el.dataset.h = it.html; }
+      el.style.transform = `translate(${(v.x * 0.5 + 0.5) * innerWidth}px, ${(-v.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
+    }
+    for (const [id, el] of this.tags) if (!seen.has(id)) { el.remove(); this.tags.delete(id); }
+  }
+
+  // ── Quest log ──
+  questLogOpen = false;
+  onTrack: ((id: string) => void) | null = null;
+  questLog(items: { id: string; title: string; side: boolean; tracked: boolean; lines: { text: string; done: boolean }[] }[] | null) {
+    const el = $('#questlog');
+    this.questLogOpen = !!items;
+    el.classList.toggle('hidden', !items);
+    if (!items) return;
+    const body = $('#qlBody'); body.innerHTML = '';
+    if (!items.length) body.innerHTML = '<div class="empty">目前沒有進行中的任務。去村子裡找頭上有「！」的人聊聊吧。</div>';
+    for (const q of items) {
+      const d = document.createElement('div'); d.className = `q${q.tracked ? ' tr' : ''}`;
+      d.innerHTML = `<h4><span class="tag${q.side ? ' side' : ''}">${q.side ? '支線' : '主線'}</span>${q.title}${q.tracked ? ' 📍' : ''}</h4>` + q.lines.map(l => `<div class="${l.done ? 'ok' : ''}">・${l.text}</div>`).join('');
+      d.onclick = () => this.onTrack?.(q.id);
+      body.appendChild(d);
+    }
   }
 
   /** Minimap: north-up, player-centred. Time: O(dots) */

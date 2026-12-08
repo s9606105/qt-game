@@ -1,29 +1,27 @@
 /**
  * MODULE: terrain
- * Purpose: Single source of truth for world height + biome masks (CPU), and the baked GPU texture mirror of it.
- * Use case: Character grounding, monster placement, grass shader, foliage scattering.
+ * Purpose: Single source of truth for the *current map's* height + biome masks (CPU), and the baked GPU mirror of it.
+ * Use case: Character grounding, monster placement, grass shader, foliage scattering. `setTerrain(def)` switches maps;
+ *           every caller keeps using heightAt()/normalAt() unchanged.
  */
 import * as THREE from 'three';
 import { fbm, simplex2, smoothstep, clamp, lerp } from '../core/noise';
+import type { MapDef } from './maps';
 
-export const WORLD_SIZE = 640;          // metres, square
-export const WORLD_HALF = WORLD_SIZE / 2;
-export const PLAY_RADIUS = 270;         // soft wall: mountains rise beyond this
 export const WATER_LEVEL = 0;
 
-export interface Lake { x: number; z: number; r: number; }
-export const LAKES: Lake[] = [
-  { x: -62, z: 48, r: 26 },
-  { x: 120, z: 150, r: 34 },
-  { x: -150, z: -120, r: 30 },
-];
+// Why module state instead of passing the map everywhere: heightAt is called from hot paths in ~15 places
+// (physics, AI, VFX). Exactly one map is live at a time, so a single swap point keeps those call sites trivial.
+let M: MapDef;
+let ox = 0, oz = 0;
+let pathColor: THREE.Color, plazaColor: THREE.Color;
 
-/** Dirt paths from the village plaza toward each region (straight segments, cheap distance test). */
-export const PATHS: [number, number, number, number][] = [
-  [0, 0, 95, -10], [95, -10, 150, -95],
-  [0, 0, -40, -110], [-40, -110, -60, -205],
-  [0, 0, 20, 120], [20, 120, -150, 175],
-];
+export function setTerrain(def: MapDef) {
+  M = def;
+  ox = def.seed * 37.1; oz = def.seed * -23.7;
+  pathColor = new THREE.Color(def.palette.path); plazaColor = new THREE.Color(def.palette.plaza);
+}
+export const terrain = () => M;
 
 function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
   const dx = bx - ax, dz = bz - az;
@@ -35,34 +33,38 @@ function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz:
 /** @return distance (m) to nearest path. Time: O(paths) */
 export function pathDistance(x: number, z: number) {
   let d = 1e9;
-  for (const p of PATHS) d = Math.min(d, segDist(x, z, p[0], p[1], p[2], p[3]));
+  for (const p of M.paths) d = Math.min(d, segDist(x, z, p.a[0], p.a[1], p.b[0], p.b[1]));
   return d;
 }
 
+/** 0 outside every flat zone, 1 at a flat's centre. Time: O(flats) */
+function flatMask(x: number, z: number) {
+  let k = 0;
+  for (const f of M.flats) k = Math.max(k, smoothstep(f.r1, f.r0, Math.hypot(x - f.x, z - f.z)));
+  return k;
+}
+
 /**
- * Terrain height in metres.
+ * Terrain height in metres for the current map.
  * @param x number world X @param z number world Z
  * @return number
- * Time: O(1) (fixed octave count) / Space: O(1)
+ * Time: O(flats + lakes + paths) (fixed octave count) / Space: O(1)
  */
 export function heightAt(x: number, z: number): number {
   const r = Math.sqrt(x * x + z * z);
-  let h = 1.2 + (fbm(x * 0.0055, z * 0.0055, 4) * 0.5 + 0.5) * 11;
-  h += Math.max(0, simplex2(x * 0.014 + 50, z * 0.014)) * 4;
-  // Village plaza: flat so the start area is calm and readable.
-  h = lerp(1.0, h, smoothstep(22, 55, r));
-  // Lakes carve below the water line with soft banks.
-  for (const l of LAKES) {
+  const nx = x + ox, nz = z + oz;
+  let h = M.base + (fbm(nx * 0.0055, nz * 0.0055, 4) * 0.5 + 0.5) * M.amp;
+  h += Math.max(0, simplex2(nx * 0.014 + 50, nz * 0.014)) * M.hills;
+  for (const f of M.flats) h = lerp(h, f.h, smoothstep(f.r1, f.r0, Math.hypot(x - f.x, z - f.z)));
+  for (const l of M.lakes) {
     const d = Math.hypot(x - l.x, z - l.z) / l.r;
-    const bank = smoothstep(1.25, 0.55, d);
-    h = lerp(h, -2.6, bank);
+    h = lerp(h, -2.6, smoothstep(1.25, 0.55, d));
   }
   // Paths are slightly sunk & smoothed so they read as trodden ground.
-  const pd = pathDistance(x, z);
-  h -= smoothstep(4, 0, pd) * 0.35;
-  // Ring of mountains = natural world boundary (no invisible walls).
-  const ridge = 1 - Math.abs(simplex2(x * 0.02, z * 0.02));
-  h += smoothstep(PLAY_RADIUS - 30, PLAY_RADIUS + 40, r) * (40 + ridge * 30);
+  h -= smoothstep(4, 0, pathDistance(x, z)) * 0.35;
+  // Ring of mountains = natural boundary (no invisible walls). Starts at the play radius so edge portals stay walkable.
+  const ridge = 1 - Math.abs(simplex2(nx * 0.02, nz * 0.02));
+  h += smoothstep(M.playRadius - 2, M.playRadius + 50, r) * (40 + ridge * 30);
   return h;
 }
 
@@ -72,66 +74,67 @@ export function normalAt(x: number, z: number, out = new THREE.Vector3()) {
   return out.set(heightAt(x - e, z) - heightAt(x + e, z), 2 * e, heightAt(x, z - e) - heightAt(x, z + e)).normalize();
 }
 
-export const TEX_RES = 512;
+/** Texture resolution scales with map size (~1.1 m per texel) so small maps bake faster. */
+export const texRes = () => Math.min(512, 1 << Math.ceil(Math.log2(M.size / 1.25)));
 
 /**
  * Bakes height (R), grass mask (G) and colour variation (B) so the grass vertex shader can follow the terrain.
- * @return THREE.DataTexture
- * Time: O(TEX_RES^2) / Space: O(TEX_RES^2)
+ * @return THREE.DataTexture (caller owns it and must dispose on map unload)
+ * Time: O(res^2) / Space: O(res^2)
  */
 export function bakeTerrainTexture(): THREE.DataTexture {
-  const data = new Float32Array(TEX_RES * TEX_RES * 4);
-  for (let j = 0; j < TEX_RES; j++) {
-    for (let i = 0; i < TEX_RES; i++) {
-      const x = (i / (TEX_RES - 1)) * WORLD_SIZE - WORLD_HALF;
-      const z = (j / (TEX_RES - 1)) * WORLD_SIZE - WORLD_HALF;
+  const RES = texRes(), S = M.size, H = S / 2;
+  const data = new Float32Array(RES * RES * 4);
+  const n = new THREE.Vector3();
+  for (let j = 0; j < RES; j++) {
+    for (let i = 0; i < RES; i++) {
+      const x = (i / (RES - 1)) * S - H;
+      const z = (j / (RES - 1)) * S - H;
       const h = heightAt(x, z);
-      const n = normalAt(x, z);
+      normalAt(x, z, n);
       const r = Math.hypot(x, z);
       let mask = smoothstep(0.35, 1.2, h) * smoothstep(0.8, 0.92, n.y) * smoothstep(2.2, 4.5, pathDistance(x, z));
-      mask *= smoothstep(14, 20, r) * smoothstep(PLAY_RADIUS + 25, PLAY_RADIUS - 10, r);
-      const k = (j * TEX_RES + i) * 4;
+      mask *= (1 - flatMask(x, z) * (M.village ? 1 : 0.35)) * smoothstep(M.playRadius + 25, M.playRadius - 10, r);
+      const k = (j * RES + i) * 4;
       data[k] = h; data[k + 1] = mask; data[k + 2] = simplex2(x * 0.03, z * 0.03) * 0.5 + 0.5; data[k + 3] = 1;
     }
   }
-  const tex = new THREE.DataTexture(data, TEX_RES, TEX_RES, THREE.RGBAFormat, THREE.FloatType);
+  const tex = new THREE.DataTexture(data, RES, RES, THREE.RGBAFormat, THREE.FloatType);
   tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
 }
 
-/** Terrain colour palette: pastel anime meadow. */
-const C = {
-  grassA: new THREE.Color('#8fd16a'), grassB: new THREE.Color('#b9e37a'), grassDark: new THREE.Color('#5aa85a'),
-  sand: new THREE.Color('#f1dfae'), path: new THREE.Color('#e2c08a'), rock: new THREE.Color('#a9a3b8'),
-  snow: new THREE.Color('#fbfbff'), plaza: new THREE.Color('#e9d7b8'),
-};
+const sand = new THREE.Color('#f1dfae'), snow = new THREE.Color('#fbfbff');
 
 /**
- * Builds the visible terrain mesh with baked vertex colours.
+ * Builds the visible terrain mesh with baked vertex colours from the map palette.
  * @return THREE.Mesh
  * Time: O(seg^2)
  */
-export function buildTerrainMesh(material: THREE.Material, seg = 320): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, seg, seg);
+export function buildTerrainMesh(material: THREE.Material): THREE.Mesh {
+  const seg = Math.round(M.size / 2);
+  const geo = new THREE.PlaneGeometry(M.size, M.size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const pal = M.palette;
+  const gA = new THREE.Color(pal.grassA), gB = new THREE.Color(pal.grassB), gD = new THREE.Color(pal.grassDark), rock = new THREE.Color(pal.rock);
   const c = new THREE.Color(), n = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const h = heightAt(x, z);
     pos.setY(i, h);
     normalAt(x, z, n);
-    const r = Math.hypot(x, z);
     const v = simplex2(x * 0.03, z * 0.03) * 0.5 + 0.5;
-    c.copy(C.grassA).lerp(C.grassB, v * 0.8).lerp(C.grassDark, clamp(simplex2(x * 0.011 + 9, z * 0.011) * 0.5, 0, 0.5));
-    c.lerp(C.path, smoothstep(3.8, 1.2, pathDistance(x, z)));
-    c.lerp(C.plaza, smoothstep(17, 12, r));
-    c.lerp(C.sand, smoothstep(0.9, 0.1, h));
-    c.lerp(C.rock, smoothstep(0.86, 0.7, n.y));
-    c.lerp(C.snow, smoothstep(38, 52, h));
+    c.copy(gA).lerp(gB, v * 0.8).lerp(gD, clamp(simplex2(x * 0.011 + 9, z * 0.011) * 0.5, 0, 0.5));
+    c.lerp(pathColor, smoothstep(3.8, 1.2, pathDistance(x, z)));
+    if (M.village) c.lerp(plazaColor, smoothstep(17, 12, Math.hypot(x, z)));
+    else c.lerp(plazaColor, flatMask(x, z) * 0.22);
+    c.lerp(sand, smoothstep(0.9, 0.1, h));
+    c.lerp(rock, smoothstep(0.86, 0.7, n.y));
+    c.lerp(snow, smoothstep(38, 52, h));
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));

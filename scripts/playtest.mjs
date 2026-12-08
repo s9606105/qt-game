@@ -60,7 +60,7 @@ await page.keyboard.down('j'); await sleep(150); await page.keyboard.press('1');
 await sleep(1500);
 console.log('buffer test: skill cooldown set =', await g((sid) => window.__game.player.cooldowns[sid] > 0, buf.sid));
 
-const info = () => g(() => { const G = window.__game; const p = G.player; return { fps: G.stats.fps, lv: p.level, xp: p.xp, hp: Math.round(p.hp), mp: Math.round(p.mp), pos: [p.pos.x.toFixed(1), p.pos.z.toFixed(1)], monsters: G.monsters.length, alive: G.monsters.filter(m => m.alive).length, learned: Object.keys(p.learned), kills: p.kills, quest: p.quest, vision: G.controls.status, visFps: G.vision?.fps, delegate: G.vision?.delegate }; });
+const info = () => g(() => { const G = window.__game; const p = G.player; return { fps: G.stats.fps, lv: p.level, xp: p.xp, hp: Math.round(p.hp), mp: Math.round(p.mp), pos: [p.pos.x.toFixed(1), p.pos.z.toFixed(1)], monsters: G.monsters.length, alive: G.monsters.filter(m => m.alive).length, learned: Object.keys(p.learned), kills: p.kills, map: G.map.id, quests: JSON.stringify(G.quests.state.active), vision: G.controls.status, visFps: G.vision?.fps, delegate: G.vision?.delegate }; });
 console.log('start', JSON.stringify(await info()));
 
 // walk forward for 2.5s
@@ -68,8 +68,9 @@ await page.keyboard.down('w'); await sleep(2500); await page.keyboard.up('w');
 console.log('after walk', JSON.stringify(await info()));
 await shot('07-walk');
 
-// teleport into the meadow and fight with keyboard
-await g(() => { const G = window.__game; G.player.pos.set(60, 0, 20); G.player.invulnUntil = G.now + 1e9; });
+// travel to the meadow and fight with keyboard
+await g(() => window.__game.enterMap('meadow', [-60, 10]));
+await g(() => { const G = window.__game; G.player.invulnUntil = G.now + 1e9; });
 await sleep(4000);
 for (let round = 0; round < 12; round++) {
   // pull a monster next to us to guarantee engagement
@@ -93,9 +94,9 @@ await g(() => { const G = window.__game; const p = G.player; p.learn('m_star'); 
 await page.keyboard.press('5'); await sleep(900); await shot('11-ultimate'); await sleep(1500);
 await page.keyboard.press('3'); await sleep(700); await shot('12-meteor');
 // boss arena
-await g(() => { const G = window.__game; G.player.pos.set(135, 0, -85); });
+await g(() => { const G = window.__game; G.player.pos.set(90, 0, -50); });
 await sleep(5000); await shot('13-boss');
-await g(() => { const G = window.__game; G.player.pos.set(-140, 0, 165); });
+await g(() => window.__game.enterMap('graveyard', [0, -40]));
 await sleep(5000); await shot('14-boss2');
 // level up check
 await g(() => { window.__game.player.gainXp(5000); });

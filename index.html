@@ -65,9 +65,11 @@
         <div id="buffs"></div>
       </div>
     </div>
-    <div id="quest"><div class="qh">📜 任務</div><div id="questText"></div><div class="qdir"><div id="questArrow">⬆</div><span id="questDist"></span></div></div>
+    <div id="mapName"></div>
+    <div id="quest"><div class="qh"><span id="questKind">📜 任務</span><button id="btnLog" title="任務日誌 (L)">日誌</button></div><div id="questText"></div><div class="qdir"><div id="questArrow">⬆</div><span id="questDist"></span></div></div>
+    <div id="dialog" class="hidden"><div class="dn"><b id="dlgName"></b><small id="dlgTitle"></small></div><div id="dlgText"></div><div id="dlgOpts"></div></div>
     <div id="mapWrap"><canvas id="minimap" width="170" height="170"></canvas><div class="n">N</div></div>
-    <div id="topBtns"><button id="btnBook" title="技能書 (K)">📖</button><button id="btnHelp" title="說明 (H)">?</button><button id="btnPause" title="暫停 (Esc)">⏸</button></div>
+    <div id="topBtns"><button id="btnBook" title="技能書 (K)">📖</button><button id="btnLog2" title="任務日誌 (L)">📜</button><button id="btnHelp" title="說明 (H)">?</button><button id="btnPause" title="暫停 (Esc)">⏸</button></div>
     <div id="bossbar" class="hidden"><div id="bossName"></div><div class="bb"><div id="bossFill"></div></div></div>
     <div id="skillbar"></div>
     <div id="camWrap" class="hidden">
@@ -86,6 +88,8 @@
     <div id="banner"></div>
   </div>
 
+  <div id="questlog" class="panel hidden"><h2>📜 任務日誌 <small>點選任務即可追蹤</small></h2><div id="qlBody"></div><button id="qlClose" class="alt">關閉 (L)</button></div>
+  <div id="fade"></div>
   <div id="skillbook" class="panel hidden">
     <h2>📖 技能書 <small>點選技能 → 再點下方欄位即可裝備</small></h2>
     <div id="sbList"></div>
@@ -108,13 +112,15 @@
       <div class="hg"><span class="e">👍</span><b>比讚</b><p>喝回復藥水</p><kbd>R</kbd></div>
       <div class="hg"><span class="e">↔️</span><b>頭轉向左/右</b><p>旋轉鏡頭</p><kbd>Q / E、右鍵拖曳</kbd></div>
       <div class="hg"><span class="e">😊</span><b>保持微笑</b><p>魔力回復速度 ×2</p><kbd>—</kbd></div>
+      <div class="hg"><span class="e">💬</span><b>走到村民旁邊</b><p>自動開始對話；比 1 = 接受／繼續、比 2 = 下次再說（對話時不會放技能）</p><kbd>1 / 2</kbd></div>
+      <div class="hg"><span class="e">🌀</span><b>走進櫻花傳送門</b><p>前往下一張地圖；任務箭頭會指向該走的門</p><kbd>L 任務日誌</kbd></div>
     </div>
     <p class="tip">💡 每個手勢都需要「穩定維持約 0.2 秒」才會觸發，同一個手勢要先放下再做一次才能重複施放，這是為了避免誤判。紅色圓圈是怪物的攻擊預告，快閃開！</p>
     <button id="helpClose" class="big">知道了！</button>
   </div>
 
   <div id="tutorial" class="hidden"><div id="tutBody"></div><button id="tutSkip" class="alt">跳過教學</button></div>
-  <div id="death" class="panel hidden"><h2>💫 倒下了…</h2><p><span id="deathSec">5</span> 秒後於村莊復活</p></div>
+  <div id="death" class="panel hidden"><h2>💫 倒下了…</h2><p><span id="deathSec">5</span> 秒後在這張地圖的入口復活</p></div>
   <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnTut" class="alt">🎯 訓練場（重看教學）</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
   <div id="hurtFx"></div>
 

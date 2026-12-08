@@ -96,7 +96,7 @@ export class Tutorial {
       g.player.potions += 2;
       g.hud.banner('訓練完成！🎉', '獲得回復藥水 ×2。往村外出發，打倒史萊姆吧！');
     }
-    g.player.save();
+    g.save();
     this.onFinish();
   }
 }

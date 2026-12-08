@@ -1,6 +1,7 @@
 /**
  * MODULE: Game
- * Purpose: Main simulation — player control, camera, skills/combat resolution, spawning, loot, progression, quests.
+ * Purpose: Main simulation — player control, camera, skills/combat resolution, spawning, loot, progression,
+ *          map travel (one live map at a time), NPC dialogue and the quest log.
  * Use case: Created once; `start(cls)` enters play, `tick()` runs every animation frame.
  */
 import * as THREE from 'three';
@@ -10,7 +11,13 @@ import { heightAt, normalAt, WATER_LEVEL } from '../world/terrain';
 import { VFX } from './VFX';
 import { Player } from './Player';
 import { Monster, type MonsterHost } from './Monster';
-import { CLASSES, skillsOf, monsterById, monsterPoolAt, BOSS_SPAWNS, type ClassId, type SkillDef } from './data';
+import { CLASSES, skillsOf, monsterById, type ClassId, type SkillDef } from './data';
+import { MAPS, arrivalAt, routeTo, modelsOf, type MapDef, type MapId, type Portal } from '../world/maps';
+import { NPC } from './NPC';
+import { QuestLog, type Change } from './QuestLog';
+import { questById, type QuestDef } from './quests';
+import { localStore, type SaveV2 } from './Save';
+import { loadModel } from '../core/assets';
 import { HUD } from '../ui/HUD';
 import { Controls, SIGN_SLOT } from '../input/Controls';
 import type { Vision } from '../input/Vision';
@@ -31,15 +38,6 @@ type Cmd = { kind: 'dodge' } | { kind: 'potion' } | { kind: 'skill'; slot: numbe
  *   Monster Hunter Rise recovery-cancel. Before the hit frame it is buffered instead.
  */
 const BUFFER_WINDOW = 0.6;
-
-const QUESTS = [
-  { text: '擊敗 5 隻史萊姆', check: (g: Game) => g.questCounter >= 5, target: null as null | { x: number; z: number } },
-  { text: '升到 Lv.4', check: (g: Game) => g.player.level >= 4, target: null },
-  { text: '從怪物身上取得一本技能卷軸', check: (g: Game) => Object.keys(g.player.learned).length > 2, target: null },
-  { text: '擊敗 <b>史萊姆女王</b>（東南方的花園）', check: (g: Game) => g.bossKills.has('boss_slime'), target: { x: 150, z: -95 } },
-  { text: '擊敗 <b>亡靈騎士王</b>（西北方的墓地）', check: (g: Game) => g.bossKills.has('boss_skel'), target: { x: -150, z: 175 } },
-  { text: '🎉 第一版主線完成！自由探索、收集全部技能吧', check: () => false, target: null },
-];
 
 export class Game implements MonsterHost {
   renderer: Renderer;
@@ -66,7 +64,15 @@ export class Game implements MonsterHost {
   bossAlive = new Map<string, Monster>();
   bossRespawn: Record<string, number> = {};
   bossKills = new Set<string>();
-  questCounter = 0;
+  map: MapDef = MAPS.village;
+  npcs: NPC[] = [];
+  quests: QuestLog;
+  /** Where the player last arrived in this map — respawn point (no long walk back after a death). */
+  private arrival: [number, number] = MAPS.village.start;
+  private traveling = false;
+  private portalBlockT = 0;
+  private talkingTo: NPC | null = null;
+  private dismissed = new Set<string>();
   private saveT = 0;
   private menuSpin = 0;
   private respawnAt = 0;
@@ -78,11 +84,15 @@ export class Game implements MonsterHost {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new Renderer(canvas);
     this.world = new World();
+    this.world.load(MAPS.village);
     this.camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1200);
     window.addEventListener('resize', () => { this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); });
     this.vfx = new VFX(this.world.scene);
     this.controls = new Controls(canvas);
-    this.hud.onEquip = (id, slot) => { this.player.equip(id, slot); this.refreshSkillBar(); this.player.save(); };
+    this.hud.onEquip = (id, slot) => { this.player.equip(id, slot); this.refreshSkillBar(); this.save(); };
+    this.quests = new QuestLog({ level: () => this.player?.level ?? 1, learnedCount: () => Object.keys(this.player?.learned ?? {}).length });
+    this.hud.onDialogPick = (i) => this.dialogPick(i);
+    this.hud.onTrack = (id) => { this.quests.state.tracked = id; this.openQuestLog(); };
     this.camPos.set(0, 8, 14);
   }
 
@@ -104,23 +114,97 @@ export class Game implements MonsterHost {
   }
 
   async start(cls: ClassId, cont: boolean) {
-    const save = cont ? Player.loadSave() : null;
+    const save = cont ? localStore.load() : null;
     if (!this.player || this.player.cls !== cls) {
       if (this.player) this.world.scene.remove(this.player.root);
       this.player = new Player(cls);
       await this.player.build();
       this.world.scene.add(this.player.root);
     }
-    if (save && save.cls === cls) this.player.applySave(save);
-    else { Player.clearSave(); this.player.save(); }
-    this.questCounter = 0;
-    this.player.root.position.set(0, heightAt(0, 9), 9);
+    if (save && save.player.cls === cls) {
+      this.player.applySave(save.player);
+      this.quests.load(save.quests);
+      this.bossKills = new Set(save.bossKills ?? []);
+    } else { localStore.clear(); this.quests.load(undefined); this.bossKills.clear(); }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
     this.refreshSkillBar();
+    const m = save && MAPS[save.world.map] ? save.world.map : 'village';
+    const at: [number, number] = save ? [save.world.x, save.world.z] : MAPS.village.start;
+    await this.enterMap(m, at, false, Math.atan2(at[0], at[1]));
+    this.save();
     this.vfx.pillar(this.player.pos, CLASSES[cls].color, 10, 1.5);
-    this.hud.banner(`${CLASSES[cls].name} 的冒險開始！`, '按 H 或右上角「?」查看手勢說明');
+    this.hud.banner(`${CLASSES[cls].name} 的冒險開始！`, '頭上有「！」的村民有任務可以接・按 H 查看手勢說明');
+  }
+
+  /** Full snapshot in the versioned save format (README §6). */
+  snapshot(): SaveV2 {
+    const p = this.player;
+    return {
+      v: 2, savedAt: Date.now(),
+      player: { cls: p.cls, level: p.level, xp: p.xp, learned: p.learned, equipped: p.equipped, potions: p.potions, kills: p.kills },
+      world: { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
+      quests: this.quests.state,
+      bossKills: [...this.bossKills],
+    };
+  }
+  save() { if (this.player && this.mode === 'play' && !this.traveling) localStore.save(this.snapshot()); }
+
+  // ───────────────────────── maps ─────────────────────────
+  /**
+   * Swap to another map: tear down everything map-scoped (monsters, loot, projectiles, NPCs, scheduled hits),
+   * let World dispose the old scene, build the new one, then place the player.
+   * @param id MapId @param at spawn x/z @param fade show the white transition
+   * Time: O(map generation) — ~0.1–0.4 s on desktop
+   */
+  async enterMap(id: MapId, at: [number, number], fade = true, faceYaw?: number) {
+    this.traveling = true;
+    const def = MAPS[id];
+    if (fade) await this.hud.fade(true, `${def.name}`);
+    for (const m of this.monsters) m.dispose(this.world.scene);
+    this.monsters = []; this.bossAlive.clear(); this.lock = null; this.manualPick = false;
+    for (const l of this.loot) this.vfx.remove(l.obj);
+    this.loot = [];
+    for (const pr of this.projectiles) this.vfx.remove(pr.obj);
+    this.projectiles = [];
+    this.later = []; this.buffer = null;
+    for (const n of this.npcs) n.dispose(this.world.scene);
+    this.npcs = []; this.closeDialog(); this.dismissed.clear();
+    if (this.world.def !== def) this.world.load(def);
+    this.map = def;
+    this.arrival = at;
+    const p = this.player;
+    p.pos.set(at[0], heightAt(at[0], at[1]), at[1]); p.vel.set(0, 0, 0);
+    // portal arrivals face the map centre; game start/continue passes its own facing
+    p.yaw = faceYaw ?? Math.atan2(-at[0], -at[1]); p.root.rotation.y = p.yaw;
+    this.camYaw = p.yaw + Math.PI;
+    this.camPos.set(p.pos.x + Math.sin(this.camYaw) * this.camDist, p.pos.y + 6, p.pos.z + Math.cos(this.camYaw) * this.camDist);
+    this.camLook.copy(p.pos);
+    this.npcs = await Promise.all(def.npcs.map(n => new NPC(n).build()));
+    for (const n of this.npcs) this.world.scene.add(n.root);
+    this.spawnT = 0.5; this.portalBlockT = 1.5;
+    this.hud.setMapName(def.name, def.recLevel === '—' ? def.subtitle : `建議 ${def.recLevel}`);
+    this.questToasts(this.quests.onEvent({ type: 'enter', map: id }));
+    this.traveling = false;
+    if (fade) { await this.hud.fade(false); this.hud.banner(def.name, def.subtitle); }
+    this.prefetchNeighbours();
+  }
+
+  /** Warm the HTTP/model cache for maps one portal away, during idle time, without building their scenes. */
+  private prefetchNeighbours() {
+    const ids = new Set<string>();
+    for (const pt of this.map.portals) for (const m of modelsOf(MAPS[pt.to], id => monsterById(id).model)) ids.add(m);
+    const run = () => ids.forEach(m => { loadModel(m).catch(() => { /* offline: loaded on demand later */ }); });
+    const ric = (window as any).requestIdleCallback as ((f: () => void) => void) | undefined;
+    if (ric) ric(run); else setTimeout(run, 1500);
+  }
+
+  private async travel(pt: Portal) {
+    if (this.tutorial && !this.tutorial.done) { this.hud.toast('先完成或跳過訓練場教學，再出發冒險吧！'); this.portalBlockT = 3; return; }
+    this.save();
+    await this.enterMap(pt.to, arrivalAt(MAPS[pt.to], pt.toPortal));
+    this.save();
   }
 
   refreshSkillBar() { this.hud.buildSkillBar(this.player.def.basic, this.player.equippedSkills(), this.player.learned); }
@@ -159,10 +243,12 @@ export class Game implements MonsterHost {
   private playTick(dt: number) {
     const p = this.player;
     const it = this.controls.update();
+    if (this.traveling) { this.updateCamera(dt); return; }
     if (this.controls.pressed('k')) {
       if (this.hud.skillBookOpen) this.hud.closeSkillBook();
       else this.hud.openSkillBook(skillsOf(p.cls), p.learned, p.equipped);
     }
+    if (this.controls.pressed('l')) { if (this.hud.questLogOpen) this.hud.questLog(null); else this.openQuestLog(); }
 
     // camera control
     this.camYaw -= it.camYaw * dt;
@@ -176,7 +262,9 @@ export class Game implements MonsterHost {
       this.hud.death(true, this.respawnAt - this.now);
       if (this.now >= this.respawnAt) this.respawn();
     } else {
+      this.updateNpcs(dt, it);
       this.updatePlayer(dt, it);
+      this.checkPortals(dt);
     }
     this.tutorial?.update(it);
     this.updateMonsters(dt);
@@ -187,7 +275,7 @@ export class Game implements MonsterHost {
     this.updateCamera(dt);
     this.updateHud();
     this.saveT += dt;
-    if (this.saveT > 5) { this.saveT = 0; p.save(); }
+    if (this.saveT > 5) { this.saveT = 0; this.save(); }
   }
 
   private updatePlayer(dt: number, it: ReturnType<Controls['update']>) {
@@ -206,7 +294,8 @@ export class Game implements MonsterHost {
     const dodging = now < p.dodgeUntil;
 
     this.lastWish.copy(wish);
-    if (!this.hud.skillBookOpen) {
+    const ui = this.hud.skillBookOpen || this.hud.dialogOpen;
+    if (!ui) {
       if (it.dodge) this.queue({ kind: 'dodge' });
       if (it.potion) this.queue({ kind: 'potion' });
       it.skill.forEach((f, i) => { if (f) this.queue({ kind: 'skill', slot: i }); });
@@ -248,7 +337,7 @@ export class Game implements MonsterHost {
     if (speedNow > 4 && Math.random() < dt * 14) this.vfx.burst(p.pos.clone().setY(p.pos.y + 0.1), '#fff3d6', 1, 1, 0.5, 0.4, 0.5, 0.3);
 
     // Held basic attack only starts when nothing is committed or buffered (buffered skills take priority).
-    if (it.attack && !this.buffer && !this.hud.skillBookOpen && this.canStart()) this.tryCast(p.def.basic, true);
+    if (it.attack && !this.buffer && !ui && this.canStart()) this.tryCast(p.def.basic, true);
   }
 
   buffer: { cmd: Cmd; at: number } | null = null;
@@ -667,7 +756,7 @@ export class Game implements MonsterHost {
       p.hp = 0; p.dead = true;
       p.anim.once(p.def.death, 1, true);
       this.respawnAt = this.now + 5;
-      this.hud.banner('倒下了…', '5 秒後在村莊復活（不會失去任何進度）');
+      this.hud.banner('倒下了…', '5 秒後在這張地圖的入口復活（不會失去任何進度）');
     } else if (!p.anim.busy && Math.random() < 0.5) p.anim.once(p.def.hit, 1.6);
   }
 
@@ -675,7 +764,7 @@ export class Game implements MonsterHost {
     const p = this.player;
     p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp;
     p.anim.unlock(); p.anim.loop(p.def.idle, 0.01);
-    p.pos.set(0, heightAt(0, 9), 9);
+    p.pos.set(this.arrival[0], heightAt(this.arrival[0], this.arrival[1]), this.arrival[1]);
     p.invulnUntil = this.now + 3;
     this.hud.death(false);
     this.vfx.pillar(p.pos, '#bfe9ff', 10, 1.4);
@@ -687,14 +776,9 @@ export class Game implements MonsterHost {
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 1), this.camera, `+${xp} EXP`, 'xp');
     this.vfx.burst(m.pos.clone().setY(m.pos.y + 0.6), m.def.kind === 'slime' ? m.def.color! : '#e8dcff', 40, 6, 0.7, 0.8, -6, 3);
     p.kills++;
-    if (m.def.kind === 'slime') this.questCounter++;
-    const ups = p.gainXp(xp);
-    if (ups) {
-      this.vfx.pillar(p.pos, '#ffe680', 14, 1.6, 1.5);
-      this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ffe680', 120, 7, 0.8, 1.4, -2, 6);
-      this.hud.banner(`LEVEL UP!  Lv.${p.level}`, `生命 ${p.maxHp} · 魔力 ${p.maxMp} · 攻擊 ${Math.round(p.atk(this.now))}`);
-      p.save();
-    }
+    this.gainXp(xp);
+    this.questToasts(this.quests.onEvent({ type: 'kill', monster: m.def.id, map: this.map.id }));
+    if (m.def.boss) this.questToasts(this.quests.onEvent({ type: 'boss', boss: m.def.id }));
     if (m.def.boss) {
       this.bossKills.add(m.def.id);
       this.bossAlive.delete(m.def.id);
@@ -711,6 +795,175 @@ export class Game implements MonsterHost {
       if (pickFrom.length) this.dropLoot(m.pos, 'scroll', pickFrom[Math.floor(Math.random() * pickFrom.length)].id);
     }
     if (Math.random() < (m.def.boss ? 1 : 0.14)) this.dropLoot(m.pos.clone().add(new THREE.Vector3(1, 0, 0.5)), 'potion');
+  }
+
+  private gainXp(xp: number) {
+    const p = this.player;
+    if (p.gainXp(xp)) {
+      this.vfx.pillar(p.pos, '#ffe680', 14, 1.6, 1.5);
+      this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ffe680', 120, 7, 0.8, 1.4, -2, 6);
+      this.hud.banner(`LEVEL UP!  Lv.${p.level}`, `生命 ${p.maxHp} · 魔力 ${p.maxMp} · 攻擊 ${Math.round(p.atk(this.now))}`);
+      this.save();
+    }
+  }
+
+  private questToasts(ch: Change[]) {
+    for (const c of ch) {
+      const label = c.obj.type === 'collect' ? `${c.obj.icon} ${c.obj.text}` : c.obj.text;
+      const n = c.obj.type === 'kill' || c.obj.type === 'collect' ? c.obj.count : c.obj.type === 'level' ? c.obj.level : c.obj.type === 'learn' ? c.obj.count : 1;
+      const done = this.quests.ready(c.quest.id);
+      if (done) {
+        const who = this.npcName(c.quest.turnIn ?? c.quest.giver);
+        this.hud.toast(`✅ 「${c.quest.title}」目標達成！回去找 <b>${who}</b> 回報`, 'quest');
+      } else this.hud.toast(`📜 ${label}${n > 1 ? `（${Math.min(c.value, n)}/${n}）` : c.done ? ' ✓' : ''}`, c.done ? 'quest' : '');
+    }
+    if (ch.length) this.save();
+  }
+
+  private npcName(id: string) {
+    for (const m of Object.values(MAPS)) { const n = m.npcs.find(x => x.id === id); if (n) return n.name; }
+    return id;
+  }
+
+  // ───────────────────────── NPCs & dialogue ─────────────────────────
+  /**
+   * Dialogue opens by walking up to an NPC (no extra gesture to "talk"); choices use 比 1 / 比 2, which are
+   * free to reuse because skills are suppressed while a dialogue is open. Walking away closes it.
+   * Time: O(npcs)
+   */
+  private updateNpcs(dt: number, it: ReturnType<Controls['update']>) {
+    const p = this.player;
+    let near: NPC | null = null, nd = 3.6;
+    for (const n of this.npcs) {
+      n.update(dt, p.pos);
+      const d = Math.hypot(n.pos.x - p.pos.x, n.pos.z - p.pos.z);
+      if (d > 5.5) this.dismissed.delete(n.def.id);
+      if (d < nd && !this.dismissed.has(n.def.id)) { nd = d; near = n; }
+    }
+    if (near !== this.talkingTo) { this.talkingTo = near; this.renderDialog(); }
+    if (this.talkingTo && !this.hud.skillBookOpen) {
+      // consume the gesture/key so it doesn't also cast a skill this frame
+      if (it.skill[0]) { it.skill[0] = false; this.dialogPick(0); }
+      else if (it.skill[1]) { it.skill[1] = false; this.dialogPick(1); }
+    }
+  }
+
+  private dlgActions: (() => void)[] = [];
+  private dlgPage = 0;
+
+  /** Decide what this NPC says now: turn-in > talk objective > offer > progress > idle. */
+  private renderDialog() {
+    const n = this.talkingTo;
+    this.dlgPage = 0;
+    if (!n) { this.closeDialog(); return; }
+    const q = this.quests;
+    const ready = q.turnIns(n.def.id)[0];
+    const talk = q.talkFor(n.def.id);
+    const offer = q.offers(n.def.id)[0];
+    const active = q.activeList().find(x => (x.turnIn ?? x.giver) === n.def.id || x.giver === n.def.id);
+    const tag = (d: QuestDef) => ({ text: d.kind === 'main' ? '主線' : '支線', side: d.kind === 'side' });
+    const show = (html: string, opts: [string, () => void][], d?: QuestDef) => {
+      this.dlgActions = opts.map(o => o[1]);
+      this.hud.dialog({ name: n.def.name, title: n.def.title, tag: d ? tag(d) : undefined, html, opts: opts.map(o => o[0]) });
+    };
+    const bye: [string, () => void] = ['再見', () => this.dismiss()];
+    if (talk) {
+      this.questToasts(q.onEvent({ type: 'talk', npc: n.def.id }));
+      show(talk.o.line, [['好', () => this.dismiss()]], talk.q);
+      return;
+    }
+    if (ready) {
+      const lines = ready.complete;
+      const page = () => {
+        const last = this.dlgPage >= lines.length - 1;
+        show(lines[this.dlgPage], [[last ? '領取獎勵' : '繼續', () => { if (last) this.turnIn(ready); else { this.dlgPage++; page(); } }]], ready);
+      };
+      page();
+      return;
+    }
+    if (offer) {
+      if (!q.levelOk(offer)) { show(`（${offer.title}）<div class="obj">需要 Lv.${offer.minLevel} 才能接這個任務。</div>`, [bye], offer); return; }
+      const lines = offer.offer;
+      const page = () => {
+        const last = this.dlgPage >= lines.length - 1;
+        const objs = last ? `<div class="obj">🎯 ${offer.objectives.map(o => o.text).join('、')}　🎁 ${this.rewardText(offer)}</div>` : '';
+        if (last) show(lines[this.dlgPage] + objs, [['接受任務', () => this.accept(offer)], ['下次再說', () => this.dismiss()]], offer);
+        else show(lines[this.dlgPage], [['繼續', () => { this.dlgPage++; page(); }], ['下次再說', () => this.dismiss()]], offer);
+      };
+      page();
+      return;
+    }
+    if (active) {
+      const lines = q.progressText(active.id).map(l => `<div class="obj">${l.done ? '✅' : '・'} ${l.text}</div>`).join('');
+      show(active.progress + lines, [bye], active);
+      return;
+    }
+    show(n.def.idle, [bye]);
+  }
+
+  private rewardText(d: QuestDef) {
+    const r = d.reward, out = [`${r.xp} EXP`];
+    if (r.potions) out.push(`藥水 ×${r.potions}`);
+    if (r.scrollTier) out.push('技能卷軸');
+    return out.join('・');
+  }
+
+  dialogPick(i: number) { const f = this.dlgActions[i]; if (f) { this.onAction?.('dialog'); f(); } }
+  private dismiss() { if (this.talkingTo) this.dismissed.add(this.talkingTo.def.id); this.talkingTo = null; this.closeDialog(); }
+  private closeDialog() { this.dlgActions = []; this.hud.dialog(null); }
+
+  private accept(d: QuestDef) {
+    this.quests.accept(d.id);
+    this.hud.toast(`📜 接受任務：<b>${d.title}</b>`, 'quest');
+    this.questToasts(this.quests.refresh());
+    this.save();
+    this.renderDialog();
+  }
+
+  private turnIn(d: QuestDef) {
+    const p = this.player, r = this.quests.turnIn(d.id);
+    this.hud.banner(`任務完成：${d.title}`, `獲得 ${this.rewardText(d)}`);
+    this.vfx.pillar(p.pos, '#ffe680', 10, 1.2);
+    if (r.potions) p.potions += r.potions;
+    if (r.scrollTier) {
+      const pool = skillsOf(p.cls).filter(s => s.tier === r.scrollTier);
+      const unl = pool.filter(s => !p.learned[s.id]);
+      const pick = (unl.length ? unl : pool)[Math.floor(Math.random() * (unl.length || pool.length))];
+      if (pick) this.dropLoot(p.pos.clone().add(new THREE.Vector3(0.8, 0, 0.8)), 'scroll', pick.id);
+    }
+    this.gainXp(r.xp);
+    this.save();
+    this.renderDialog();
+  }
+
+  openQuestLog() {
+    const q = this.quests;
+    this.hud.questLog(q.activeList().sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'main' ? -1 : 1)).map(d => ({
+      id: d.id, title: d.title, side: d.kind === 'side', tracked: q.state.tracked === d.id, lines: q.progressText(d.id),
+    })));
+  }
+
+  private checkPortals(dt: number) {
+    this.portalBlockT -= dt;
+    if (this.portalBlockT > 0 || this.traveling) return;
+    const p = this.player.pos;
+    for (const pt of this.map.portals) if (Math.hypot(p.x - pt.x, p.z - pt.z) < 2.6) { this.travel(pt); return; }
+  }
+
+  /** Where the tracker arrow should point: this map's target, or the portal toward another map. */
+  private questTarget(d: QuestDef): { x: number; z: number; label: string } | null {
+    const { obj } = this.quests.nextStep(d.id);
+    let map: MapId | null = null, x = 0, z = 0;
+    const npcAt = (id: string) => { for (const m of Object.values(MAPS)) { const n = m.npcs.find(k => k.id === id); if (n) return { map: m.id, x: n.x, z: n.z }; } return null; };
+    if (!obj) { const n = npcAt(d.turnIn ?? d.giver); if (n) ({ map, x, z } = n); }
+    else if (obj.type === 'talk') { const n = npcAt(obj.npc); if (n) ({ map, x, z } = n); }
+    else if (obj.type === 'boss') { map = obj.map; const b = MAPS[obj.map].bosses.find(k => k.id === obj.boss); if (b) { x = b.x; z = b.z; } }
+    else if (obj.type === 'reach') { map = obj.map; }
+    else if ((obj.type === 'kill' || obj.type === 'collect') && obj.map) { map = obj.map; const o = MAPS[obj.map]; x = o.start[0]; z = o.start[1]; if (map === this.map.id) return null; }
+    if (!map) return null;
+    if (map !== this.map.id) { const pt = routeTo(this.map.id, map); return pt ? { x: pt.x, z: pt.z, label: pt.label } : null; }
+    if (obj?.type === 'reach') return null;
+    return { x, z, label: '' };
   }
 
   private scrollGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.9, 12);
@@ -762,7 +1015,8 @@ export class Game implements MonsterHost {
             this.vfx.pillar(p.pos, s.color, 12, 1.4);
           } else this.hud.toast(`📜 ${s.name} 技能等級提升 → Lv${p.learned[s.id]}`, 'up');
           this.refreshSkillBar();
-          p.save();
+          this.questToasts(this.quests.refresh());
+          this.save();
         }
         this.vfx.burst(l.obj.position, '#fff6c0', 30, 4, 0.6, 0.6);
         this.vfx.remove(l.obj); this.loot.splice(i, 1);
@@ -773,7 +1027,9 @@ export class Game implements MonsterHost {
   async spawnMonster(id: string, pos: THREE.Vector3, bonus: number) {
     const m = new Monster(monsterById(id), pos, bonus);
     this.monsters.push(m);   // reserve slot synchronously so the spawner doesn't over-spawn while loading
+    const mapAt = this.map;
     await m.build();
+    if (this.map !== mapAt || !this.monsters.includes(m)) return m;   // map changed while the model loaded
     m.root.position.y = heightAt(pos.x, pos.z);
     this.world.scene.add(m.root);
     if (m.def.boss) this.bossAlive.set(m.def.id, m);
@@ -791,14 +1047,18 @@ export class Game implements MonsterHost {
       const far = !m.def.boss && Math.hypot(m.pos.x - p.x, m.pos.z - p.z) > 110;
       if (m.removed || far) { m.dispose(this.world.scene); this.monsters.splice(i, 1); }
     }
+    const M = this.map;
     const near = this.monsters.filter(m => !m.def.boss && Math.hypot(m.pos.x - p.x, m.pos.z - p.z) < 80).length;
-    if (near < 18) {
+    if (M.bands.length && near < M.maxMonsters) {
       for (let tries = 0; tries < 6; tries++) {
         const a = Math.random() * Math.PI * 2, r = 28 + Math.random() * 45;
         const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
-        if (Math.hypot(x, z) < 34 || Math.hypot(x, z) > 262) continue;
+        if (Math.hypot(x, z) > M.playRadius - 8) continue;
+        // keep portals & arrival points calm so travel never lands you in a fight
+        if (M.portals.some(pt => Math.hypot(x - pt.x, z - pt.z) < 30)) continue;
         if (heightAt(x, z) < 0.6 || normalAt(x, z).y < 0.8) continue;
-        const pool = monsterPoolAt(x, z);
+        const dO = Math.hypot(x - M.spawnOrigin[0], z - M.spawnOrigin[1]);
+        const pool = (M.bands.find(b => dO < b.d) ?? M.bands[M.bands.length - 1]).pool;
         const id = pool[Math.floor(Math.random() * pool.length)];
         // pack spawns feel livelier than lone wanderers
         const pack = monsterById(id).kind === 'slime' ? 1 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * 2);
@@ -806,7 +1066,7 @@ export class Game implements MonsterHost {
         break;
       }
     }
-    for (const b of BOSS_SPAWNS) {
+    for (const b of M.bosses) {
       if (this.bossAlive.has(b.id) || (this.bossRespawn[b.id] ?? 0) > this.now) continue;
       if (Math.hypot(p.x - b.x, p.z - b.z) < 95) { this.bossAlive.set(b.id, null as any); this.spawnMonster(b.id, new THREE.Vector3(b.x, 0, b.z), 0); }
     }
@@ -973,28 +1233,49 @@ export class Game implements MonsterHost {
     for (const m of this.bossAlive.values()) if (m && m.alive && m.pos.distanceTo(p.pos) < 50) boss = m;
     this.hud.bossBar(boss ? { name: `${boss.def.name}  Lv.${boss.level}`, hp: boss.hp, max: boss.maxHp } : null);
     // quests
-    while (p.quest < QUESTS.length - 1 && QUESTS[p.quest].check(this)) {
-      p.quest++;
-      if (p.quest === 1) p.potions += 2;
-      this.hud.toast(`✅ 任務完成！下一個：${QUESTS[p.quest].text}`, 'quest');
-      p.save();
-    }
-    const q = QUESTS[p.quest];
+    this.questToasts(this.quests.refresh());
+    const trackedId = this.quests.state.tracked && this.quests.isActive(this.quests.state.tracked) ? this.quests.state.tracked : this.quests.activeList()[0]?.id;
     let dir: number | null = null, dist: number | null = null;
-    if (q.target) {
-      const dx = q.target.x - p.pos.x, dz = q.target.z - p.pos.z;
-      dist = Math.hypot(dx, dz);
-      // arrow relative to the camera's facing so "up" = straight ahead on screen
-      const ang = Math.atan2(dx, dz), camFwd = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
-      dir = -(ang - camFwd);
+    if (trackedId) {
+      const d = questById(trackedId);
+      const tgt = this.questTarget(d);
+      if (tgt) {
+        const dx = tgt.x - p.pos.x, dz = tgt.z - p.pos.z;
+        dist = Math.hypot(dx, dz);
+        // arrow relative to the camera's facing so "up" = straight ahead on screen
+        const ang = Math.atan2(dx, dz), camFwd = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+        dir = -(ang - camFwd);
+      }
+      const ready = this.quests.ready(d.id);
+      const lines = ready ? `<div class="qo">➡ 回去找 <b>${this.npcName(d.turnIn ?? d.giver)}</b> 回報</div>`
+        : this.quests.progressText(d.id).map(l => `<div class="qo${l.done ? ' ok' : ''}">・${l.text}</div>`).join('');
+      const via = tgt?.label ? `<div class="qo">🌀 經由傳送門 ${tgt.label}</div>` : '';
+      this.hud.quest(d.kind === 'main' ? '📜 主線' : '📜 支線', `<div class="qt">${d.title}</div>${lines}${via}`, dir, dist);
+    } else {
+      const any = this.map.npcs.some(n => this.quests.offers(n.id).length);
+      this.hud.quest('📜 任務', any ? '頭上有 <b>！</b> 的村民有任務可以接，走過去聊聊吧' : '目前沒有任務。回櫻花村看看有沒有人需要幫忙吧', null, null);
     }
-    const prog = p.quest === 0 ? `（${Math.min(5, this.questCounter)}/5）` : '';
-    this.hud.quest(`${q.text}${prog}`, dir, dist);
+    // NPC & portal labels
+    const tags: { id: string; pos: THREE.Vector3; html: string; cls: string }[] = [];
+    for (const n of this.npcs) {
+      if (n.pos.distanceTo(p.pos) > 45) continue;
+      const id = n.def.id, q = this.quests;
+      const ready = q.turnIns(id).length > 0 || !!q.talkFor(id);
+      const offer = q.offers(id)[0];
+      const mk = ready ? '<span class="mk ready">？</span>' : offer ? (q.levelOk(offer) ? `<span class="mk ${offer.kind}">！</span>` : '<span class="mk lock">！</span>') : '';
+      tags.push({ id: `npc_${id}`, pos: n.pos.clone().setY(n.pos.y + 2.5 * (n.def.scale ?? 1) + (n.def.model === 'cat' ? -1.2 : 0)), html: `${mk}${n.def.name}<small>${n.def.title}</small>`, cls: '' });
+    }
+    for (const pt of this.map.portals) {
+      const pos = new THREE.Vector3(pt.x, heightAt(pt.x, pt.z) + 6.4, pt.z);
+      if (pos.distanceTo(p.pos) < 70) tags.push({ id: `portal_${pt.id}`, pos, html: `🌀 ${pt.label}`, cls: 'portal' });
+    }
+    this.hud.worldTags(tags, this.camera);
     const dots: { x: number; z: number; c: string; r?: number }[] = [];
     for (const m of this.monsters) if (m.alive) dots.push({ x: m.pos.x, z: m.pos.z, c: m.def.boss ? '#ff2d6a' : '#ff6b6b', r: m.def.boss ? 6 : 3 });
     for (const l of this.loot) dots.push({ x: l.obj.position.x, z: l.obj.position.z, c: l.kind === 'scroll' ? '#ffd84a' : '#ff9ec7', r: 3.5 });
-    dots.push({ x: 0, z: 0, c: '#7fd4ff', r: 6 });
-    for (const b of BOSS_SPAWNS) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
+    for (const pt of this.map.portals) dots.push({ x: pt.x, z: pt.z, c: '#7fd4ff', r: 6 });
+    for (const n of this.npcs) dots.push({ x: n.pos.x, z: n.pos.z, c: this.quests.offers(n.def.id).length || this.quests.turnIns(n.def.id).length ? '#ffd23f' : '#ffffff', r: 4 });
+    for (const b of this.map.bosses) dots.push({ x: b.x, z: b.z, c: '#a050ff', r: 6 });
     this.hud.minimap(p.pos, p.yaw, this.camYaw, dots);
   }
 }
