@@ -7,7 +7,8 @@
 
 export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine'
   | 'coralbay' | 'volcano' | 'skycity' | 'abyss'
-  | 'dunes' | 'jungle' | 'crystal' | 'underworld' | 'heaven';
+  | 'dunes' | 'jungle' | 'crystal' | 'underworld' | 'heaven'
+  | 'tower';
 
 export interface Seg { a: [number, number]; b: [number, number]; }
 export interface Flat { x: number; z: number; r0: number; r1: number; h: number; }
@@ -63,6 +64,8 @@ export interface MapDef {
   npcs: NpcDef[];
   /** Where a new game / death without an arrival portal puts the player. */
   start: [number, number];
+  /** Instanced map (試煉之塔): no portals in, entered from an NPC; Game drives its spawns. */
+  instance?: boolean;
 }
 
 const P = (ax: number, az: number, bx: number, bz: number): Seg => ({ a: [ax, az], b: [bx, bz] });
@@ -91,6 +94,7 @@ export const MAPS: Record<MapId, MapDef> = {
       { id: 'hunter', name: '巴魯', title: '獵人', model: 'Barbarian', x: 44, z: 9, yaw: -1.6, idle: '東邊的草原史萊姆最多，練功就去那裡。' },
       { id: 'petkeeper', name: '小桃', title: '寵物屋', model: 'Rogue_Hooded', scale: 0.85, x: -16, z: -2, yaw: 1.3, idle: '寵物屋歡迎你～' },
       { id: 'kid', name: '小葵', title: '村裡的小孩', model: 'Rogue_Hooded', scale: 0.72, x: -12, z: 10, yaw: 2.4, idle: '我長大也要當冒險者！' },
+      { id: 'tower', name: '諾娃', title: '試煉之塔', model: 'Mage', x: 16, z: 12, yaw: -2.2, idle: '試煉之塔會配合你的等級，準備好再來找我。' },
     ],
     start: [0, 9],
   },
@@ -531,6 +535,25 @@ export const MAPS: Record<MapId, MapDef> = {
       { id: 'angel', name: '艾爾', title: '守門天使', model: 'Knight', x: 14, z: 136, yaw: -2.6, idle: '這裡是一切的起點，也是一切的終點。' },
     ],
     start: [0, 138],
+  },
+
+  // ── v2.1: 試煉之塔 — a round arena floating in the sky; entered from 諾娃 in the village, spawns driven by Game ──
+  tower: {
+    id: 'tower', name: '試煉之塔', subtitle: '配合你的等級的副本', recLevel: '—', minLevel: 10, seed: 251, instance: true,
+    size: 160, playRadius: 40, base: 3, amp: 2, hills: 1,
+    flats: [{ x: 0, z: 0, r0: 34, r1: 46, h: 3 }],
+    lakes: [],
+    paths: [P(0, 30, 0, -30), P(-30, 0, 30, 0)],
+    palette: { grassA: '#c8b8f0', grassB: '#e0d0ff', grassDark: '#8a78c0', path: '#ffd8a8', plaza: '#f0e0ff', rock: '#7a6aa8', bladeBase: '#6a5aa0', bladeTip: '#ffe0f8' },
+    sky: { top: '#2a1a5a', mid: '#7a5ac8', bottom: '#ffb8e0', fog: '#a890d8', fogNear: 50, fogFar: 160, hemi: '#f0e0ff', ground: '#9a88d0', sun: 2.0 },
+    foliage: { trees: 0, cluster: 0, sakura: 0.6, leaf: '#ffb8e0', leafHue: [0.9, 0.5, 0.7], rocks: 20, flowers: 500, petals: true, particles: 'star',
+      flowerColors: ['#ffe27a', '#ffb8e0', '#ffffff'],
+      props: [{ kind: 'crystal', count: 40, color: '#7a5ac8', color2: '#ffe27a' }] },
+    ruins: [{ x: 0, z: 0, n: 16, glow: '#ffe27a' }],
+    spawnOrigin: [0, 0], bands: [], maxMonsters: 0, bosses: [],
+    portals: [{ id: 'exit', x: 0, z: 34, to: 'village', toPortal: 'tower', label: '→ 離開試煉之塔' }],
+    npcs: [],
+    start: [0, 22],
   },
 };
 

@@ -11,6 +11,7 @@
  * so a hand-edited or corrupt file can neither crash the game nor inject markup (the preview only renders
  * names looked up from our tables and numbers).
  */
+import { DUNGEON_RUNS_PER_DAY, DUNGEON_TIME } from './dungeon';
 import { SAVE_VERSION, migrate, type SaveData, type ClassRecord } from './Save';
 import { CLASSES, SKILLS, MAX_LEVEL, ADVANCES, MONSTERS, type ClassId } from './data';
 import { MAPS, type MapId } from '../world/maps';
@@ -125,13 +126,19 @@ export function sanitizeSave(s: SaveData, warn: string[]): SaveData | null {
 
   const mapOk = isObj(s.world) && typeof s.world.map === 'string' && Object.hasOwn(MAPS, s.world.map);
   const world = mapOk && Number.isFinite(s.world.x) && Number.isFinite(s.world.z)
-    ? { map: s.world.map as MapId, x: s.world.x, z: s.world.z }
+    ? (MAPS[s.world.map as MapId].instance ? { map: 'village' as MapId, x: MAPS.village.start[0], z: MAPS.village.start[1] } : { map: s.world.map as MapId, x: s.world.x, z: s.world.z })
     : { map: 'village' as MapId, x: MAPS.village.start[0], z: MAPS.village.start[1] };
   if (!mapOk) warn.push('位置資料無效，將從櫻花村開始');
 
   return {
     v: SAVE_VERSION, savedAt: int(s.savedAt, 0, 8.64e15, Date.now()), active, classes,
-    shared: { potions: int(s.shared?.potions, 0, 999, 3), pets: { owned, active: petActive, eggs }, bag: sanitizeBag(s.shared?.bag, warn), stones: int(s.shared?.stones, 0, 1e6, 0) },
+    shared: { potions: int(s.shared?.potions, 0, 999, 3), pets: { owned, active: petActive, eggs }, bag: sanitizeBag(s.shared?.bag, warn), stones: int(s.shared?.stones, 0, 1e6, 0),
+      dungeon: {
+        day: typeof s.shared?.dungeon?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.shared.dungeon.day) ? s.shared.dungeon.day : '',
+        runs: int(s.shared?.dungeon?.runs, 0, DUNGEON_RUNS_PER_DAY, 0),
+        best: s.shared?.dungeon?.best == null ? null : int(s.shared.dungeon.best, 1, DUNGEON_TIME, DUNGEON_TIME),
+      },
+      autoSalvage: int(s.shared?.autoSalvage, -1, 2, -1) },
     world, quests: { active: active_, done, tracked },
     bossKills: (Array.isArray(s.bossKills) ? s.bossKills : []).filter((b): b is string => typeof b === 'string' && BOSS_IDS.has(b)),
   };

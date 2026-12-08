@@ -23,6 +23,11 @@ export class Backpack {
     $('bpClose').onclick = () => this.close();
     $('bpAuto').onclick = () => { const n = game.autoEquipGear(); this.flash(n ? `換上了 ${n} 件更好的裝備` : '身上已經是最好的了'); };
     $('bpSalvage').onclick = () => this.bulkSalvage();
+    $('bpAutoSalv').onclick = () => {
+      // off → 普通 → 普通+高級 → 稀有以下 → off; 英雄 and above are never auto-salvaged
+      game.autoSalvage = game.autoSalvage >= 2 ? -1 : game.autoSalvage + 1; game.save(); this.render();
+      this.flash(game.autoSalvage < 0 ? '自動分解：關閉' : `撿到${RARITIES.slice(0, game.autoSalvage + 1).map(r => r.name).join('、')}裝備時會直接變成強化石`);
+    };
     $('bpSort').onclick = () => { game.bag.sort((a, b) => b.rarity - a.rarity || b.ilvl - a.ilvl || a.slot.localeCompare(b.slot)); this.render(); };
     game.onGearChange = () => { if (this.isOpen) this.render(); };
   }
@@ -76,6 +81,7 @@ export class Backpack {
     $('bpStones').textContent = `💎 強化石 ${g.stones}`;
     $('bpCount').textContent = `${g.bag.length} / ${BAG_SIZE}`;
     if (this.armed !== 'bulk') $('bpSalvage').textContent = '分解全部普通＋高級';
+    $('bpAutoSalv').textContent = g.autoSalvage < 0 ? '自動分解：關' : `自動分解：${RARITIES[g.autoSalvage].name}${g.autoSalvage ? '以下' : ''}`;
     const cells: string[] = [];
     for (let i = 0; i < BAG_SIZE; i++) cells.push(this.cell(g.bag[i]));
     $('bpBag').innerHTML = cells.join('');
