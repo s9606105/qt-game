@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>手勢物語 Gesture Quest — 用手勢與表情冒險的 3D RPG</title>
+  <meta name="description" content="用電腦鏡頭即時辨識手勢與臉部表情遊玩的日系可愛 3D 開放世界 RPG" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Noto+Sans+TC:wght@500;800&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="labels"></div>
+
+  <!-- Boot / loading -->
+  <div id="boot" class="screen"><div class="logo">手勢物語<small>Gesture Quest</small></div><div class="spinner"></div><div id="bootText">正在建構世界…</div></div>
+
+  <!-- Title -->
+  <div id="title" class="screen hidden">
+    <div class="logo">手勢物語<small>Gesture Quest</small></div>
+    <p class="tag">舉起手、做個表情，就能施放魔法的 3D 冒險！</p>
+    <div class="btns">
+      <button id="btnNew" class="big">✨ 開始新冒險</button>
+      <button id="btnCont" class="big alt hidden">📖 繼續冒險</button>
+    </div>
+    <p class="foot">建議使用桌機 Chrome / Edge 與網路攝影機 · 角色模型 CC0 by Kay Lousberg (KayKit)</p>
+  </div>
+
+  <!-- Class select -->
+  <div id="classSel" class="screen side hidden">
+    <h2>選擇你的職業</h2>
+    <div id="classCards"></div>
+    <div class="btns"><button id="btnBack" class="alt">← 返回</button><button id="btnPick" class="big">決定！</button></div>
+  </div>
+
+  <!-- Control mode -->
+  <div id="ctrlSel" class="screen hidden">
+    <h2>選擇操作方式</h2>
+    <div class="ctrlCards">
+      <button id="btnCam" class="card big">📷<b>鏡頭模式</b><span>手勢 ＋ 臉部表情<br>（鍵盤滑鼠仍可同時使用）</span></button>
+      <button id="btnKb" class="card big alt">⌨️<b>鍵盤滑鼠</b><span>WASD 移動、J/左鍵攻擊<br>1~4 技能</span></button>
+    </div>
+    <p class="foot">影像只在你的瀏覽器裡即時運算，<b>不會上傳</b>到任何伺服器。</p>
+    <div id="ctrlStatus"></div>
+  </div>
+
+  <!-- Calibration -->
+  <div id="calib" class="screen hidden">
+    <h2 id="calTitle">校正中</h2>
+    <div class="calBox"><canvas id="calCanvas" width="480" height="360"></canvas><div id="calRing"></div></div>
+    <p id="calText"></p>
+    <div class="calProg"><div id="calFill"></div></div>
+    <button id="calSkip" class="alt">跳過此步驟</button>
+  </div>
+
+  <!-- In-game HUD -->
+  <div id="hud" class="hidden">
+    <div id="vitals">
+      <div id="badge"><span id="lvl">Lv.1</span><span id="clsName"></span></div>
+      <div class="bars">
+        <div class="bar hp"><div id="hpFill"></div><span id="hpText"></span></div>
+        <div class="bar mp"><div id="mpFill"></div><span id="mpText"></span></div>
+        <div class="bar xp"><div id="xpFill"></div></div>
+        <div id="buffs"></div>
+      </div>
+    </div>
+    <div id="quest"><div class="qh">📜 任務</div><div id="questText"></div><div class="qdir"><div id="questArrow">⬆</div><span id="questDist"></span></div></div>
+    <div id="mapWrap"><canvas id="minimap" width="170" height="170"></canvas><div class="n">N</div></div>
+    <div id="topBtns"><button id="btnBook" title="技能書 (K)">📖</button><button id="btnHelp" title="說明 (H)">?</button><button id="btnPause" title="暫停 (Esc)">⏸</button></div>
+    <div id="bossbar" class="hidden"><div id="bossName"></div><div class="bb"><div id="bossFill"></div></div></div>
+    <div id="skillbar"></div>
+    <div id="camWrap" class="hidden">
+      <canvas id="camPreview" width="256" height="192"></canvas>
+      <div id="gestLabel"></div>
+      <div class="meters">
+        <label>😮<div class="m"><div id="mJaw"></div></div></label>
+        <label>😲<div class="m"><div id="mBrow"></div></div></label>
+        <label>😊<div class="m"><div id="mSmile"></div></div></label>
+      </div>
+      <div id="faceState"></div><div id="visFps"></div>
+    </div>
+    <div id="toasts"></div>
+    <div id="banner"></div>
+  </div>
+
+  <div id="skillbook" class="panel hidden">
+    <h2>📖 技能書 <small>點選技能 → 再點下方欄位即可裝備</small></h2>
+    <div id="sbList"></div>
+    <div id="sbSlots"></div>
+    <button id="sbClose" class="alt">關閉 (K)</button>
+  </div>
+
+  <div id="help" class="panel hidden">
+    <h2>🎮 操作說明</h2>
+    <div class="helpGrid">
+      <div class="hg"><span class="e">✋</span><b>張開手掌 ＋ 移動手</b><p>手掌離開虛線圈的方向 = 角色移動方向。手放回圈內即停下。</p><kbd>WASD</kbd></div>
+      <div class="hg"><span class="e">✊</span><b>握拳</b><p>普通攻擊（握住就會連續攻擊，自動瞄準最近的敵人）</p><kbd>J / 左鍵</kbd></div>
+      <div class="hg"><span class="e">✌️</span><b>比 YA</b><p>技能欄 1</p><kbd>1</kbd></div>
+      <div class="hg"><span class="e">☝️</span><b>食指朝上</b><p>技能欄 2</p><kbd>2</kbd></div>
+      <div class="hg"><span class="e">🤟</span><b>我愛你手勢</b><p>技能欄 3（大絕招放這格）</p><kbd>3</kbd></div>
+      <div class="hg"><span class="e">😮</span><b>嘴巴張大</b><p>技能欄 4</p><kbd>4</kbd></div>
+      <div class="hg"><span class="e">😲</span><b>用力挑眉（驚訝臉）</b><p>翻滾閃避，短暫無敵</p><kbd>Space</kbd></div>
+      <div class="hg"><span class="e">👍</span><b>比讚</b><p>喝回復藥水</p><kbd>R</kbd></div>
+      <div class="hg"><span class="e">↔️</span><b>頭轉向左/右</b><p>旋轉鏡頭</p><kbd>Q / E、右鍵拖曳</kbd></div>
+      <div class="hg"><span class="e">😊</span><b>保持微笑</b><p>魔力回復速度 ×2</p><kbd>—</kbd></div>
+    </div>
+    <p class="tip">💡 每個手勢都需要「穩定維持約 0.2 秒」才會觸發，同一個手勢要先放下再做一次才能重複施放，這是為了避免誤判。紅色圓圈是怪物的攻擊預告，快閃開！</p>
+    <button id="helpClose" class="big">知道了！</button>
+  </div>
+
+  <div id="death" class="panel hidden"><h2>💫 倒下了…</h2><p><span id="deathSec">5</span> 秒後於村莊復活</p></div>
+  <div id="pause" class="panel hidden"><h2>⏸ 暫停</h2><div class="btns col"><button id="btnResume" class="big">繼續遊戲</button><button id="btnRecal" class="alt">重新校正鏡頭</button><button id="btnTitle" class="alt">回到標題（自動存檔）</button></div></div>
+  <div id="hurtFx"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

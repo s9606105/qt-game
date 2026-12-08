@@ -1,0 +1,272 @@
+/**
+ * MODULE: Monster
+ * Purpose: Monster visuals (procedural chibi slimes, toon-shaded KayKit skeletons) + a small telegraphing AI FSM.
+ * Use case: Spawned by Game around the player; Game owns damage resolution via the MonsterHost interface.
+ */
+import * as THREE from 'three';
+import { toon, cloneToon } from '../render/toon';
+import { instantiate, Animator } from '../core/assets';
+import type { MonsterDef } from './data';
+import { heightAt } from '../world/terrain';
+
+export interface MonsterHost {
+  playerPos: THREE.Vector3;
+  playerAlive: boolean;
+  /** Schedules an area hit on the player after `delay` seconds, showing a telegraph. */
+  telegraphHit(m: Monster, center: THREE.Vector3, radius: number, delay: number, dmg: number): void;
+  shootAtPlayer(m: Monster, from: THREE.Vector3, dmg: number): void;
+  summon(m: Monster, id: string, n: number): void;
+}
+
+type State = 'idle' | 'wander' | 'chase' | 'windup' | 'dead' | 'spawn';
+
+const slimeBodyGeo = new THREE.SphereGeometry(1, 32, 24);
+const eyeGeo = new THREE.SphereGeometry(0.13, 16, 12);
+const shineGeo = new THREE.SphereGeometry(0.05, 8, 6);
+const cheekGeo = new THREE.CircleGeometry(0.12, 16);
+const eyeMat = toon({ color: '#2a1b3d', rim: 0 });
+const shineMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const cheekMat = new THREE.MeshBasicMaterial({ color: '#ff7fa8', transparent: true, opacity: 0.7, depthWrite: false });
+const crownMat = toon({ color: '#ffd84a', emissive: '#ffb800', emissiveIntensity: 0.6, rim: 0.6 });
+
+/** Chibi slime: glossy squishy body, big sparkly eyes, blush. Time: O(1) */
+function buildSlime(color: string, boss: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(slimeBodyGeo, toon({ color, rim: 0.7, rimColor: '#ffffff', transparent: true, opacity: 0.93 }));
+  body.scale.set(0.75, 0.66, 0.75); body.position.y = 0.62; body.castShadow = true; body.name = 'body';
+  // inner core gives a jelly depth cue
+  const core = new THREE.Mesh(slimeBodyGeo, toon({ color: new THREE.Color(color).offsetHSL(0, 0.1, 0.12).getStyle(), rim: 0 }));
+  core.scale.setScalar(0.45); core.position.set(0.1, 0.45, -0.1);
+  const face = new THREE.Group(); face.name = 'face';
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(eyeGeo, eyeMat); e.scale.set(0.8, 1.15, 0.6); e.position.set(sx * 0.22, 0.68, 0.63);
+    const s = new THREE.Mesh(shineGeo, shineMat); s.position.set(sx * 0.22 + 0.04, 0.75, 0.71);
+    const c = new THREE.Mesh(cheekGeo, cheekMat); c.position.set(sx * 0.38, 0.55, 0.62); c.rotation.y = sx * 0.5;
+    face.add(e, s, c);
+  }
+  const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 6, 12, Math.PI), eyeMat);
+  mouth.position.set(0, 0.56, 0.69); mouth.rotation.z = Math.PI;
+  face.add(mouth);
+  g.add(body, core, face);
+  if (boss) {
+    const crown = new THREE.Group();
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.12, 16, 1, true), crownMat);
+    crown.add(band);
+    for (let i = 0; i < 5; i++) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 6), crownMat);
+      const a = (i / 5) * Math.PI * 2; sp.position.set(Math.cos(a) * 0.28, 0.14, Math.sin(a) * 0.28);
+      crown.add(sp);
+    }
+    crown.position.y = 1.22; crown.rotation.z = 0.15;
+    g.add(crown);
+  }
+  return g;
+}
+
+export class Monster {
+  root = new THREE.Group();
+  hp: number; maxHp: number; atk: number; level: number;
+  state: State = 'spawn';
+  yaw = Math.random() * Math.PI * 2;
+  private t = 0; private stateT = 0; private attackT = 0; private wanderTarget = new THREE.Vector3();
+  slowUntil = 0; hitFlash = 0; deadT = 0; removed = false;
+  anim: Animator | null = null;
+  private model: THREE.Object3D | null = null;
+  home: THREE.Vector3;
+  phase = 0;           // boss phase counter
+  private bossSpecialT = 6;
+  id = Math.random().toString(36).slice(2);
+  lastHitBy = 0;
+  private flashMats: THREE.MeshToonMaterial[] = [];
+  private baseEm: THREE.Color[] = [];
+
+  constructor(public def: MonsterDef, pos: THREE.Vector3, levelBonus = 0) {
+    this.level = def.level + levelBonus;
+    const k = 1 + levelBonus * 0.18;
+    this.maxHp = this.hp = Math.round(def.hp * k);
+    this.atk = Math.round(def.atk * k);
+    this.root.position.copy(pos);
+    this.home = pos.clone();
+    this.root.scale.setScalar(0.01);
+  }
+
+  get pos() { return this.root.position; }
+  get radius() { return 0.6 * this.def.scale; }
+  get alive() { return this.state !== 'dead'; }
+  get height() { return (this.def.kind === 'slime' ? 1.3 : 2.4) * this.def.scale; }
+
+  async build() {
+    if (this.def.kind === 'slime') {
+      this.model = buildSlime(this.def.color!, !!this.def.boss);
+    } else {
+      const { root, clips } = await instantiate(this.def.model!);
+      this.model = root;
+      this.anim = new Animator(root, clips);
+      this.anim.once('Spawn_Ground_Skeletons', 1.4);
+      if (this.def.boss) root.traverse((o: any) => { if (o.isMesh) { o.material = cloneToon(o.material); o.material.color = new THREE.Color('#d8c8ff'); o.material.emissive = new THREE.Color('#4a2a7a'); } });
+    }
+    // Per-instance materials so hit-flash on one monster doesn't light up every clone.
+    this.model.traverse((o: any) => {
+      if (!o.isMesh || !o.material?.emissive) return;
+      if (!o.userData.ownMat) { o.material = cloneToon(o.material); o.userData.ownMat = true; }
+      o.userData.baseEmissive = o.material.emissive.clone();
+      this.flashMats.push(o.material);
+    });
+    this.root.add(this.model);
+    return this;
+  }
+
+  /**
+   * AI tick. @param dt seconds @param host world interface @param now game time
+   * Time: O(1)
+   */
+  update(dt: number, host: MonsterHost, now: number) {
+    this.t += dt; this.stateT += dt;
+    this.anim?.update(dt);
+    const s = this.def.scale;
+    if (this.state === 'spawn') {
+      const k = Math.min(1, this.stateT / 0.6);
+      this.root.scale.setScalar(s * (k < 1 ? 1 - Math.pow(1 - k, 3) * 1.0 + Math.sin(k * Math.PI) * 0.25 : 1));
+      if (k >= 1) { this.root.scale.setScalar(s); this.setState('idle'); }
+      return;
+    }
+    if (this.state === 'dead') {
+      this.deadT += dt;
+      if (this.def.kind === 'slime') {
+        const k = Math.min(1, this.deadT / 0.5);
+        this.root.scale.set(s * (1 + k * 0.8), s * (1 - k), s * (1 + k * 0.8));
+        if (k >= 1) this.removed = true;
+      } else if (this.deadT > 2.2) {
+        this.root.position.y -= dt * 1.5;
+        if (this.deadT > 3.5) this.removed = true;
+      }
+      return;
+    }
+
+    const slow = now < this.slowUntil ? 0.45 : 1;
+    const toP = new THREE.Vector3().subVectors(host.playerPos, this.pos); toP.y = 0;
+    const dist = toP.length();
+    let moving = false;
+    const speed = this.def.speed * slow;
+
+    if (this.state === 'idle' || this.state === 'wander') {
+      if (host.playerAlive && dist < this.def.aggro) this.setState('chase');
+      else if (this.state === 'idle' && this.stateT > 2 + Math.random() * 3) {
+        this.wanderTarget.set(this.home.x + (Math.random() - 0.5) * 14, 0, this.home.z + (Math.random() - 0.5) * 14);
+        this.setState('wander');
+      } else if (this.state === 'wander') {
+        const d = new THREE.Vector3(this.wanderTarget.x - this.pos.x, 0, this.wanderTarget.z - this.pos.z);
+        if (d.length() < 0.8 || this.stateT > 6) this.setState('idle');
+        else { d.normalize(); this.move(d, speed * 0.4, dt); moving = true; }
+      }
+    } else if (this.state === 'chase') {
+      const leash = this.def.boss ? 45 : 40;
+      if (!host.playerAlive || dist > this.def.aggro * 2.2 || this.pos.distanceTo(this.home) > leash) {
+        this.home.copy(this.pos); this.setState('idle');
+      } else if (dist <= this.def.attackRange && now >= this.attackT) {
+        this.beginAttack(host, toP, dist, now);
+      } else if (dist > this.def.attackRange * 0.8) {
+        this.move(toP.normalize(), speed, dt); moving = true;
+      } else {
+        this.faceTo(toP, dt);
+      }
+      if (this.def.boss) {
+        this.bossSpecialT -= dt;
+        if (this.bossSpecialT <= 0 && dist < 22) { this.bossSpecial(host); this.bossSpecialT = this.hp < this.maxHp * 0.5 ? 6 : 9; }
+      }
+    } else if (this.state === 'windup') {
+      if (this.stateT > (this.def.boss ? 1.4 : 0.9)) this.setState('chase');
+    }
+
+    // Visual life: slimes squash & bounce, skeletons blend run/idle.
+    if (this.def.kind === 'slime') {
+      const body = this.model!.getObjectByName('body')!;
+      const bounce = moving ? Math.abs(Math.sin(this.t * 9)) : Math.abs(Math.sin(this.t * 3)) * 0.25;
+      this.model!.position.y = bounce * 0.45 * (moving ? 1 : 0.4);
+      const sq = this.state === 'windup' ? 1 - Math.min(1, this.stateT * 2) * 0.35 : 1;
+      body.scale.set(0.75 * (1 + (1 - bounce) * 0.12) / sq, 0.66 * (0.9 + bounce * 0.2) * sq, 0.75 * (1 + (1 - bounce) * 0.12) / sq);
+    } else if (this.anim) {
+      if (moving) this.anim.loop(this.state === 'wander' ? 'Walking_A' : 'Running_A', 0.2, slow);
+      else this.anim.loop(this.state === 'chase' || this.state === 'windup' ? 'Idle_Combat' : 'Idle');
+    }
+    if (this.hitFlash > 0) {
+      this.hitFlash -= dt;
+      const f = Math.max(0, this.hitFlash) * 5;
+      if (!this.baseEm.length) this.baseEm = this.flashMats.map(m => m.emissive.clone());
+      this.flashMats.forEach((m, i) => m.emissive.copy(this.baseEm[i]).addScalar(f));
+    }
+    this.root.position.y = heightAt(this.pos.x, this.pos.z);
+    this.root.rotation.y = this.yaw;
+  }
+
+  private beginAttack(host: MonsterHost, toP: THREE.Vector3, dist: number, now: number) {
+    this.attackT = now + this.def.attackCd;
+    this.yaw = Math.atan2(toP.x, toP.z);
+    this.setState('windup');
+    if (this.def.ranged) {
+      this.anim?.once('Spellcast_Shoot', 1);
+      const from = this.pos.clone(); from.y += 1.6 * this.def.scale;
+      host.shootAtPlayer(this, from, this.atk);
+      return;
+    }
+    // Telegraph centred slightly ahead → player can step out (fair for slower gesture input).
+    const center = this.pos.clone().add(toP.normalize().multiplyScalar(Math.min(dist, this.def.attackRange * 0.7)));
+    const r = this.def.boss ? 4.2 : 1.6 + this.def.scale * 0.5;
+    const delay = this.def.boss ? 1.0 : 0.75;
+    host.telegraphHit(this, center, r, delay, this.atk);
+    if (this.anim) this.anim.once(this.def.boss ? '2H_Melee_Attack_Chop' : 'Unarmed_Melee_Attack_Punch_A', this.def.boss ? 0.8 : 1);
+  }
+
+  private bossSpecial(host: MonsterHost) {
+    this.phase++;
+    this.setState('windup');
+    if (this.def.kind === 'slime') {
+      // Queen: ring of slams around her + summons babies at low HP
+      host.telegraphHit(this, this.pos.clone(), 8, 1.4, this.atk * 1.3);
+      if (this.hp < this.maxHp * 0.6) host.summon(this, 'slime_p', 3);
+    } else {
+      this.anim?.once('2H_Melee_Attack_Spinning', 0.8);
+      host.telegraphHit(this, this.pos.clone(), 7, 1.3, this.atk * 1.2);
+      if (this.phase % 2 === 0) host.summon(this, 'skel_min', 2);
+    }
+  }
+
+  private faceTo(dir: THREE.Vector3, dt: number) {
+    const target = Math.atan2(dir.x, dir.z);
+    let d = target - this.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    this.yaw += d * Math.min(1, dt * 8);
+  }
+
+  private move(dir: THREE.Vector3, speed: number, dt: number) {
+    this.faceTo(dir, dt);
+    this.pos.x += dir.x * speed * dt; this.pos.z += dir.z * speed * dt;
+  }
+
+  setState(s: State) { this.state = s; this.stateT = 0; }
+
+  /** @return true if this hit killed it. Time: O(1) */
+  damage(n: number, now: number): boolean {
+    if (!this.alive) return false;
+    this.hp -= n; this.hitFlash = 0.18; this.lastHitBy = now;
+    if (this.state === 'idle' || this.state === 'wander') this.setState('chase');
+    if (this.hp <= 0) {
+      this.hp = 0; this.setState('dead');
+      if (this.anim) this.anim.once('Death_C_Skeletons', 1, true);
+      return true;
+    }
+    if (this.anim && !this.def.boss && this.state !== 'windup') this.anim.once('Hit_A', 1.4);
+    return false;
+  }
+
+  /** Short knockback, scaled down for heavies. */
+  knock(dir: THREE.Vector3, force: number) {
+    const k = force / (this.def.boss ? 6 : this.def.scale);
+    this.pos.x += dir.x * k; this.pos.z += dir.z * k;
+  }
+
+  dispose(scene: THREE.Scene) {
+    scene.remove(this.root);
+    this.anim?.mixer.stopAllAction();
+  }
+}
