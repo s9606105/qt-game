@@ -18,7 +18,7 @@ export interface SkillDef {
   heal?: number;           // fraction of max HP
   slow?: number;           // seconds of slow applied
   color: string; anim: string;
-  starter?: boolean; tier: 0 | 1 | 2 | 3 | 4 | 5;   // drop tier (0 = starter only, 4 = Lv.30+ maps, 5 = granted by class advancement, never dropped)
+  starter?: boolean; tier: 0 | 1 | 2 | 3 | 4 | 5 | 6;   // drop tier (0 = starter only, 4 = Lv.30+ maps, 5 = granted by class advancement, never dropped, 6 = Lv.70+ maps)
   /** Tier-4 skills pick their weight explicitly: true = two-hand ultimate slot, otherwise a mid slot. */
   ult?: boolean;
   /** Class advancement (轉職): only heroes on this branch can learn/see it (tier 5). */
@@ -46,6 +46,9 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'k_judg', cls: 'knight', name: '天劍審判', icon: '⚔️', desc: '召喚聖劍從天而降，連續轟擊周圍。', kind: 'rain', mp: 40, cd: 20, dmg: 2.2, radius: 8, ticks: 10, color: '#fffbd0', anim: 'Cheer', tier: 3 }),
   S({ id: 'k_sanct', cls: 'knight', name: '聖域結界', icon: '🔆', desc: '展開聖光結界，連續 3 次淨化周圍並回復生命。', kind: 'nova', mp: 30, cd: 10, dmg: 1.7, radius: 7, ticks: 3, heal: 0.12, color: '#fff2a0', anim: 'Spellcast_Raise', tier: 4 }),
   S({ id: 'k_starsword', cls: 'knight', name: '星劍天降', icon: '🗡️', desc: '無數光之劍從天而降，覆蓋超大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 3.0, radius: 10, ticks: 14, color: '#fff8d8', anim: 'Cheer', tier: 4, ult: true }),
+  // 第六階（Lv.70+ 地圖掉落，v2.0）
+  S({ id: 'k_dawn', cls: 'knight', name: '破曉十字', icon: '✝️', desc: '揮出巨大的十字劍光，貫穿前方所有敵人。', kind: 'projectile', mp: 40, cd: 7, dmg: 4.2, speed: 30, range: 26, radius: 2.4, pierce: true, color: '#fff6c8', anim: '1H_Melee_Attack_Slice_Horizontal', tier: 6 }),
+  S({ id: 'k_genesis', cls: 'knight', name: '創世聖劍', icon: '🌟', desc: '巨大的聖劍從天墜落，對大範圍造成毀滅性傷害。', kind: 'meteor', mp: 80, cd: 26, dmg: 12, radius: 10, range: 16, color: '#fffbe8', anim: 'Cheer', tier: 6, ult: true }),
   // 轉職技能
   S({ id: 'k_aegis', cls: 'knight', branch: 'paladin', name: '聖盾領域', icon: '🛡️', desc: '10 秒內受到的傷害減半、攻擊 +20%，並回復 25% 生命。', kind: 'buff', mp: 35, cd: 16, duration: 10, buff: { def: 0.5, atk: 0.2 }, heal: 0.25, dmg: 1.5, radius: 6, color: '#fff2a0', anim: 'Blocking', tier: 5 }),
   S({ id: 'k_heaven', cls: 'knight', branch: 'paladin', name: '天堂審判', icon: '👼', desc: '天使之劍從天而降，覆蓋超大範圍。', kind: 'rain', mp: 70, cd: 26, dmg: 3.4, radius: 11, ticks: 16, color: '#fffbe0', anim: 'Cheer', tier: 5, ult: true }),
@@ -60,6 +63,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'b_rage', cls: 'barbarian', name: '狂神降臨', icon: '🔥', desc: '12 秒攻擊力翻倍、移速提升，並爆發火焰。', kind: 'buff', mp: 40, cd: 25, duration: 12, buff: { atk: 1.0, speed: 0.35 }, dmg: 2.5, radius: 6, color: '#ff4040', anim: 'Cheer', tier: 3 }),
   S({ id: 'b_titan', cls: 'barbarian', name: '泰坦踏擊', icon: '🦶', desc: '高高躍起，落地震出巨大衝擊波並緩速。', kind: 'leap', mp: 30, cd: 9, dmg: 4.0, range: 14, radius: 6.5, slow: 3, color: '#ff9a4c', anim: 'Jump_Full_Short', tier: 4 }),
   S({ id: 'b_inferno', cls: 'barbarian', name: '煉獄迴旋', icon: '🌋', desc: '燃起烈焰連轉 8 圈，捲入周圍所有敵人。', kind: 'nova', mp: 60, cd: 24, dmg: 1.9, radius: 7.5, ticks: 8, color: '#ff5a2a', anim: '2H_Melee_Attack_Spinning', tier: 4, ult: true }),
+  S({ id: 'b_rift', cls: 'barbarian', name: '裂地斬', icon: '🪨', desc: '揮斧劈開大地，裂痕往前方延伸。', kind: 'dash', mp: 40, cd: 8, dmg: 5.0, range: 14, radius: 3.2, color: '#ffb07a', anim: '2H_Melee_Attack_Chop', tier: 6 }),
+  S({ id: 'b_ragnarok', cls: 'barbarian', name: '諸神黃昏', icon: '☄️', desc: '連續 6 次砸地，每次都比上一次更猛烈。', kind: 'nova', mp: 80, cd: 26, dmg: 3.2, radius: 8.5, ticks: 6, slow: 2, color: '#ff3a1a', anim: '2H_Melee_Attack_Spinning', tier: 6, ult: true }),
   // 轉職技能
   S({ id: 'b_blood', cls: 'barbarian', branch: 'berserker', name: '血怒', icon: '🩸', desc: '12 秒攻擊 +60%、移速 +20%，並震傷周圍。', kind: 'buff', mp: 30, cd: 18, duration: 12, buff: { atk: 0.6, speed: 0.2 }, dmg: 2.0, radius: 5, color: '#ff3a3a', anim: 'Cheer', tier: 5 }),
   S({ id: 'b_ragnarok', cls: 'barbarian', branch: 'berserker', name: '諸神黃昏', icon: '☄️', desc: '躍向天空，帶著隕石之力砸向目標區域。', kind: 'meteor', mp: 65, cd: 24, dmg: 11, radius: 9, range: 14, color: '#ff6a2a', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
@@ -74,6 +79,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'm_star', cls: 'mage', name: '星辰風暴', icon: '🌠', desc: '無數星辰墜落，覆蓋大範圍。', kind: 'rain', mp: 45, cd: 22, dmg: 1.8, radius: 9, ticks: 16, color: '#b8a0ff', anim: 'Spellcasting', tier: 3 }),
   S({ id: 'm_blizzard', cls: 'mage', name: '暴風雪', icon: '🌨️', desc: '召喚暴風雪，冰晶持續落下並緩速敵人。', kind: 'rain', mp: 34, cd: 11, dmg: 1.3, radius: 8, ticks: 14, slow: 2, color: '#bfefff', anim: 'Spellcasting', tier: 4 }),
   S({ id: 'm_eclipse', cls: 'mage', name: '月蝕魔砲', icon: '🌑', desc: '凝聚月蝕之力，對目標區域造成毀滅性爆炸。', kind: 'meteor', mp: 65, cd: 24, dmg: 9.0, radius: 8.5, range: 18, color: '#c79bff', anim: 'Spellcast_Long', tier: 4, ult: true }),
+  S({ id: 'm_prism', cls: 'mage', name: '稜鏡光束', icon: '🔮', desc: '光束在最多 10 個敵人之間折射。', kind: 'chain', mp: 40, cd: 7, dmg: 3.4, count: 10, range: 18, color: '#c8f0ff', anim: 'Spellcast_Shoot', tier: 6 }),
+  S({ id: 'm_supernova', cls: 'mage', name: '超新星', icon: '💥', desc: '引爆一顆星辰，以自己為中心連續爆炸 4 次。', kind: 'nova', mp: 85, cd: 26, dmg: 4.6, radius: 10, ticks: 4, color: '#ffe0ff', anim: 'Spellcast_Long', tier: 6, ult: true }),
   // 轉職技能
   S({ id: 'm_prism', cls: 'mage', branch: 'archmage', name: '稜光射線', icon: '🔷', desc: '射出貫穿一切的七彩光束。', kind: 'projectile', mp: 30, cd: 5, dmg: 5.5, speed: 50, range: 34, radius: 1.8, pierce: true, color: '#b8e8ff', anim: 'Spellcast_Shoot', tier: 5 }),
   S({ id: 'm_cosmos', cls: 'mage', branch: 'archmage', name: '宇宙終焉', icon: '🌌', desc: '撕開星空，無數流星覆蓋超大範圍。', kind: 'rain', mp: 80, cd: 26, dmg: 2.8, radius: 11.5, ticks: 26, color: '#c8a8ff', anim: 'Spellcasting', tier: 5, ult: true }),
@@ -88,6 +95,8 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'r_rain', cls: 'rogue', name: '箭雨', icon: '🌧️', desc: '向天空齊射，箭雨覆蓋大範圍。', kind: 'rain', mp: 40, cd: 20, dmg: 1.6, radius: 8.5, ticks: 20, color: '#d0ffa0', anim: '1H_Ranged_Shooting', tier: 3 }),
   S({ id: 'r_phantom', cls: 'rogue', name: '幻影連射', icon: '🎇', desc: '分身同時射出 9 支追風箭，扇形覆蓋前方。', kind: 'projectile', mp: 26, cd: 6, dmg: 1.7, count: 9, spread: 1.3, speed: 40, range: 28, radius: 1.1, color: '#c8ffd8', anim: '1H_Ranged_Shoot', tier: 4 }),
   S({ id: 'r_meteor', cls: 'rogue', name: '流星箭雨', icon: '💫', desc: '射向天際的一箭化為流星箭雨，長時間轟炸大範圍。', kind: 'rain', mp: 60, cd: 24, dmg: 2.3, radius: 9.5, ticks: 24, color: '#e0ffb0', anim: '1H_Ranged_Shooting', tier: 4, ult: true }),
+  S({ id: 'r_storm', cls: 'rogue', name: '風暴之箭', icon: '🌪️', desc: '一箭射出暴風，在敵人之間連鎖 7 次。', kind: 'chain', mp: 36, cd: 6, dmg: 3.6, count: 7, range: 22, color: '#d8ffe8', anim: '1H_Ranged_Shoot', tier: 6 }),
+  S({ id: 'r_starfall', cls: 'rogue', name: '萬星墜落', icon: '🌠', desc: '整片星空化為箭雨，長時間覆蓋超大範圍。', kind: 'rain', mp: 80, cd: 26, dmg: 3.0, radius: 11, ticks: 28, color: '#f0ffd0', anim: '1H_Ranged_Shooting', tier: 6, ult: true }),
   // 轉職技能
   S({ id: 'r_snipe', cls: 'rogue', branch: 'sniper', name: '狙擊', icon: '🎯', desc: '超遠距離的一發貫穿箭，傷害極高。', kind: 'projectile', mp: 28, cd: 5, dmg: 7.5, speed: 75, range: 46, radius: 1.3, pierce: true, color: '#fff8c0', anim: '1H_Ranged_Shoot', tier: 5 }),
   S({ id: 'r_barrage', cls: 'rogue', branch: 'sniper', name: '彈幕支配', icon: '🎆', desc: '一口氣射出 15 支箭，覆蓋前方半圓。', kind: 'projectile', mp: 60, cd: 22, dmg: 3.0, count: 15, spread: 1.6, speed: 44, range: 30, radius: 1.2, pierce: true, color: '#e8ffb0', anim: '1H_Ranged_Shooting', tier: 5, ult: true }),
@@ -152,6 +161,8 @@ export interface MonsterDef {
     /** sheep / sky knight: telegraphed charge that knocks the player back */
     | 'ram';
   bossSkill?: 'queen' | 'knight' | 'mushking' | 'golemking' | 'witch' | 'crabking' | 'foxqueen' | 'skylord' | 'eclipse';
+  /** Lv.50+ content: true when generated by `beyond()` (stats derived from the hero curve, see below). */
+  gen?: boolean;
 }
 
 export const MONSTERS: MonsterDef[] = [
@@ -209,6 +220,106 @@ export const MONSTERS: MonsterDef[] = [
   { id: 'boss_sky', name: '天空騎士團長', kind: 'skeleton', model: 'Skeleton_Warrior', tint: '#ffe27a', level: 47, hp: 32000, atk: 160, xp: 28000, speed: 5, scale: 2.6, attackRange: 5, attackCd: 2, aggro: 28, dropTier: [4], dropRate: 1, boss: true, armor: 0.15, bossSkill: 'skylord' },
   { id: 'boss_moon', name: '月蝕女王', kind: 'skeleton', model: 'Skeleton_Mage', tint: '#b48aff', level: 50, hp: 45000, atk: 180, xp: 40000, speed: 4.6, scale: 2.6, attackRange: 17, attackCd: 1.8, ranged: true, aggro: 32, dropTier: [4], dropRate: 1, boss: true, bossSkill: 'eclipse' },
 ];
+// ── v2.0: Lv.50 → 100 ──────────────────────────────────────────────────────────────────────────────
+// Stats are derived from the hero curve instead of hand-typed, so the five new maps stay on the same difficulty
+// line as 月影深淵 (the last hand-tuned map) all the way to Lv.100:
+//   HP  ∝ average class ATK at L   (same number of hits per kill, +0.4 %/level so late game feels heavier)
+//   ATK ∝ average class HP at L    (same number of hits to die)
+//   XP  ∝ xpToNext(L)              (same number of kills per level)
+// Each family keeps its personality through multipliers taken from its 月影深淵 variant. Gear compensation
+// (scaling.ts) is applied on top in Monster, exactly like every other monster.
+const avgCls = (f: (c: ClassDef) => number) => { const v = Object.values(CLASSES); return v.reduce((a, c) => a + f(c), 0) / v.length; };
+const hAtk = (L: number) => avgCls(c => c.base.atk + c.grow.atk * (L - 1));
+const hHp = (L: number) => avgCls(c => c.base.hp + c.grow.hp * (L - 1));
+const xpCurve = (l: number) => Math.floor(40 * Math.pow(l, 1.55) + 20);   // = xpToNext (declared further down)
+
+type Family = Pick<MonsterDef, 'speed' | 'scale' | 'attackRange' | 'attackCd' | 'aggro'> & Partial<MonsterDef> & { hpM: number; atkM: number; xpM: number };
+const FAMILY: Record<string, Family> = {
+  slime: { hpM: 1, atkM: 1, xpM: 1, speed: 5.2, scale: 1.45, attackRange: 2.5, attackCd: 1.2, aggro: 18 },
+  crab: { hpM: 1.07, atkM: 1.0, xpM: 1.02, speed: 4.6, scale: 1.3, attackRange: 2.6, attackCd: 1.5, aggro: 17, armor: 0.2, special: 'shell' },
+  fox: { hpM: 1.03, atkM: 1.04, xpM: 1.05, speed: 6.6, scale: 1.1, attackRange: 2.4, attackCd: 1.1, aggro: 20, special: 'firetrail' },
+  ghost: { hpM: 0.93, atkM: 1.04, xpM: 1.05, speed: 6, scale: 1.2, attackRange: 15, attackCd: 1.6, ranged: true, aggro: 20, special: 'volley' },
+  golem: { hpM: 1.6, atkM: 1.08, xpM: 2.0, speed: 3.2, scale: 1.15, attackRange: 3.3, attackCd: 2, aggro: 16, armor: 0.35, special: 'quake' },
+  warrior: { hpM: 1.05, atkM: 1.04, xpM: 1.03, speed: 5, scale: 1.15, attackRange: 2.6, attackCd: 1.4, aggro: 18, model: 'Skeleton_Warrior', special: 'ram' },
+  rogue: { hpM: 0.98, atkM: 1.02, xpM: 1.03, speed: 6, scale: 1.1, attackRange: 2.3, attackCd: 1.1, aggro: 19, model: 'Skeleton_Rogue', special: 'blink' },
+  caster: { hpM: 0.9, atkM: 1.05, xpM: 1.05, speed: 4.2, scale: 1.1, attackRange: 14, attackCd: 2, ranged: true, aggro: 19, model: 'Skeleton_Mage', special: 'blink' },
+  mushroom: { hpM: 1.0, atkM: 1.0, xpM: 1.0, speed: 4.6, scale: 1.4, attackRange: 2.6, attackCd: 1.6, aggro: 16, special: 'spores' },
+  sheep: { hpM: 1.1, atkM: 1.0, xpM: 1.02, speed: 4.6, scale: 1.4, attackRange: 3, attackCd: 1.8, aggro: 17, armor: 0.15, special: 'ram' },
+};
+const KIND: Record<string, MonsterKind> = { warrior: 'skeleton', rogue: 'skeleton', caster: 'skeleton' };
+
+/**
+ * One generated Lv.50+ monster.
+ * @param fam family template key @param look colours / tint / overrides
+ * @return MonsterDef
+ * Time: O(classes)
+ */
+function beyond(id: string, name: string, fam: keyof typeof FAMILY, level: number, look: Partial<MonsterDef> = {}): MonsterDef {
+  const { hpM, atkM, xpM, ...rest } = FAMILY[fam];
+  return {
+    id, name, kind: KIND[fam] ?? (fam as MonsterKind), level,
+    hp: Math.round(3000 * (hAtk(level) / hAtk(48)) * (1 + 0.004 * (level - 48)) * hpM / 10) * 10,
+    atk: Math.round(150 * (hHp(level) / hHp(48)) * atkM),
+    xp: Math.round(1100 * (xpCurve(level) / xpCurve(48)) * xpM / 10) * 10,
+    dropTier: level >= 70 ? [4, 6] : [4], dropRate: 0.13, gen: true,
+    ...rest, ...look,
+  } as MonsterDef;
+}
+/** Boss: anchored to 月蝕女王 (Lv.50, 45 000 HP) on the same curve, a little tankier per level. */
+function beyondBoss(id: string, name: string, kind: MonsterKind, level: number, look: Partial<MonsterDef>): MonsterDef {
+  return {
+    id, name, kind, level, boss: true, gen: true,
+    hp: Math.round(45000 * (hAtk(level) / hAtk(50)) * (1 + 0.006 * (level - 50)) / 100) * 100,
+    atk: Math.round(180 * (hHp(level) / hHp(50))),
+    xp: Math.round(40000 * (xpCurve(level) / xpCurve(50)) / 100) * 100,
+    speed: 4.8, scale: 2.7, attackRange: 5, attackCd: 2, aggro: 30, dropTier: level >= 70 ? [6] : [4], dropRate: 1,
+    ...look,
+  } as MonsterDef;
+}
+
+MONSTERS.push(
+  // 黃金沙丘 Lv.50–60
+  beyond('slime_sand', '沙丘史萊姆', 'slime', 51, { color: '#ffd27a' }),
+  beyond('crab_scorp', '沙漠蠍蟹', 'crab', 52, { color: '#d89a4a', color2: '#ffe8b0' }),
+  beyond('fox_sand', '沙漠耳廓狐', 'fox', 54, { color: '#ffe0a8', color2: '#ffb040' }),
+  beyond('skel_mummy', '木乃伊盜賊', 'rogue', 55, { tint: '#f0e2b8' }),
+  beyond('ghost_mirage', '海市蜃樓', 'ghost', 57, { color: '#fff4d0', color2: '#ffb860' }),
+  beyond('golem_sand', '砂岩魔像', 'golem', 59, { color: '#c8945a', color2: '#ffd86a' }),
+  beyondBoss('boss_pharaoh', '黃金法老', 'skeleton', 60, { model: 'Skeleton_Mage', tint: '#ffd36b', ranged: true, attackRange: 16, attackCd: 1.9, bossSkill: 'witch' }),
+  // 翡翠密林 Lv.60–70
+  beyond('mush_jungle', '叢林毒菇', 'mushroom', 61, { color: '#4fd06a', color2: '#ffe36b' }),
+  beyond('slime_vine', '藤蔓史萊姆', 'slime', 62, { color: '#3fb86a' }),
+  beyond('fox_leaf', '葉影狐', 'fox', 64, { color: '#9fe07a', color2: '#3aff9a' }),
+  beyond('ghost_firefly', '螢火精靈', 'ghost', 65, { color: '#f0ffd0', color2: '#c8ff4a', special: 'blink' }),
+  beyond('sheep_moss', '苔蘚綿羊', 'sheep', 67, { color: '#b8e8a0', color2: '#5aa85a' }),
+  beyond('golem_moss', '青苔魔像', 'golem', 69, { color: '#4a6a4a', color2: '#7aff7a' }),
+  beyondBoss('boss_treant', '翡翠古樹王', 'golem', 70, { color: '#3a5a3a', color2: '#5aff8a', scale: 2.5, speed: 3.4, attackRange: 5.5, attackCd: 2.4, armor: 0.25, bossSkill: 'golemking' }),
+  // 水晶洞窟 Lv.70–80
+  beyond('slime_crystal', '水晶史萊姆', 'slime', 71, { color: '#a8e8ff' }),
+  beyond('crab_crystal', '晶殼蟹', 'crab', 72, { color: '#8ab8ff', color2: '#ffffff' }),
+  beyond('ghost_prism', '稜鏡幽靈', 'ghost', 74, { color: '#f0f0ff', color2: '#8ae8ff' }),
+  beyond('skel_miner', '礦坑骷髏', 'warrior', 75, { tint: '#a8d8ff' }),
+  beyond('mush_glow', '螢光菇', 'mushroom', 77, { color: '#7a7aff', color2: '#7affff' }),
+  beyond('golem_crystal', '紫晶魔像', 'golem', 79, { color: '#5a4a8a', color2: '#d08aff' }),
+  beyondBoss('boss_crystal', '晶甲蟹皇', 'crab', 80, { color: '#8ad8ff', color2: '#ffffff', scale: 3.3, speed: 3.8, attackCd: 2.3, armor: 0.2, bossSkill: 'crabking' }),
+  // 冥界幽谷 Lv.80–90
+  beyond('skel_dark', '冥府戰士', 'warrior', 81, { tint: '#6a4a9a' }),
+  beyond('ghost_soul', '怨靈', 'ghost', 82, { color: '#c8b8ff', color2: '#7affc8' }),
+  beyond('fox_hell', '地獄火狐', 'fox', 84, { color: '#5a2a3a', color2: '#ff3a5a' }),
+  beyond('slime_dark', '冥河史萊姆', 'slime', 85, { color: '#4a3a7a' }),
+  beyond('skel_lich', '巫妖', 'caster', 87, { tint: '#7affc8' }),
+  beyond('golem_bone', '骸骨魔像', 'golem', 89, { color: '#e8e0d0', color2: '#9a5aff' }),
+  beyondBoss('boss_hades', '冥王', 'skeleton', 90, { model: 'Skeleton_Warrior', tint: '#6a4aaa', scale: 2.7, speed: 5.2, armor: 0.15, bossSkill: 'skylord' }),
+  // 天界神殿 Lv.90–100
+  beyond('sheep_angel', '天使綿羊', 'sheep', 91, { color: '#ffffff', color2: '#ffe8a0' }),
+  beyond('slime_holy', '聖光史萊姆', 'slime', 92, { color: '#fff0b0' }),
+  beyond('fox_celest', '天狐', 'fox', 94, { color: '#ffffff', color2: '#8ae0ff' }),
+  beyond('ghost_seraph', '熾天使之靈', 'ghost', 95, { color: '#fffbe8', color2: '#ffd36b' }),
+  beyond('skel_valk', '女武神', 'warrior', 97, { tint: '#fff2c8' }),
+  beyond('golem_titan', '泰坦魔像', 'golem', 99, { color: '#e8e0c8', color2: '#ffe27a' }),
+  beyondBoss('boss_goddess', '創世女神', 'skeleton', 100, { model: 'Skeleton_Mage', tint: '#ffffff', ranged: true, attackRange: 17, attackCd: 1.7, bossSkill: 'eclipse' }),
+);
+
 export const monsterById = (id: string) => MONSTERS.find(m => m.id === id)!;
 
 export const BOSS_SPAWNS = [
@@ -226,7 +337,7 @@ export function monsterPoolAt(x: number, z: number): string[] {
   return ['skel_mag', 'skel_war', 'skel_rog'];
 }
 
-export const MAX_LEVEL = 50;
+export const MAX_LEVEL = 100;
 /** Class advancement (轉職) unlocks at this level, after the trial quest. */
 export const ADVANCE_LEVEL = 30;
 

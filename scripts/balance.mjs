@@ -1,4 +1,4 @@
-// Lv.1–50 balance report + leveling-curve gap check.
+// Lv.1–100 balance report + leveling-curve gap check.
 // Usage: npm run balance            → prints the summary, writes docs/balance.md, exit 1 on errors
 //        npm run balance -- --check → same, but does not write the file (for CI)
 //        npm run balance -- --selftest → break the data on purpose and assert the checker notices

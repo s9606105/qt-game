@@ -160,12 +160,74 @@ export const QUESTS: QuestDef[] = [
     id: 'main13', kind: 'main', title: '月蝕女王', giver: 'squire', turnIn: 'elder', requires: ['main12'], minLevel: 47,
     offer: ['月影深淵在天空城的北端，是世界的盡頭。', '月蝕女王會輪流使出前面所有 Boss 的招式：流星雨、兩段衝擊波、扇形彈幕。', '看清楚地上的紅圈，一個一個躲開。拜託你了！'],
     progress: '月影深淵在雲上天空城北邊。月蝕女王在深淵中央的月蝕祭壇。',
-    complete: ['月亮……又亮起來了。', '你是櫻花村、不，是整個世界的英雄。', '（全部主線完成！可以繼續挑戰 Boss、收集第四階技能、練到 Lv.50。）'],
+    complete: ['月亮……又亮起來了。', '你是櫻花村、不，是整個世界的英雄。', '等等……月亮雖然回來了，北方的封印卻還在震動。', '深淵北邊的傳送門打開了，去問問月之巫女月見吧。'],
     objectives: [
       { type: 'reach', text: '前往月影深淵', map: 'abyss' },
       { type: 'boss', text: '擊敗月蝕女王', boss: 'boss_moon', map: 'abyss' },
     ],
     reward: { xp: 60000, potions: 8 },
+  },
+
+  // ───────── v2.0 主線：Lv.50 → 100 ─────────
+  {
+    id: 'main14', kind: 'main', title: '黃金法老', giver: 'miko', turnIn: 'merchant', requires: ['main13'], minLevel: 50,
+    offer: ['月蝕女王倒下後，深淵北邊的封印門打開了。', '門的另一邊是黃金沙丘……那裡沉睡著古代的法老。', '傳說他的詛咒會讓沙漠吞沒一切。去找沙漠商人莎拉吧。'],
+    progress: '黃金沙丘在月影深淵北邊。法老在沙丘中央的黃金金字塔。',
+    complete: ['你真的打倒法老了？！', '金字塔裡的詛咒消失了，沙丘終於恢復平靜。', '不過……北邊的森林好像也出事了。'],
+    objectives: [
+      { type: 'reach', text: '前往黃金沙丘', map: 'dunes' },
+      { type: 'kill', text: '擊敗沙丘的怪物', monsters: ['slime_sand', 'crab_scorp', 'fox_sand', 'skel_mummy', 'ghost_mirage', 'golem_sand'], count: 15, map: 'dunes' },
+      { type: 'boss', text: '擊敗黃金法老', boss: 'boss_pharaoh', map: 'dunes' },
+    ],
+    reward: { xp: 70000, potions: 8, scrollTier: 4 },
+  },
+  {
+    id: 'main15', kind: 'main', title: '發狂的古樹王', giver: 'merchant', turnIn: 'ranger', requires: ['main14'], minLevel: 60,
+    offer: ['沙丘北邊是翡翠密林，精靈們世代守護的森林。', '聽說森林之主「翡翠古樹王」突然發狂了。', '精靈獵人綠葉正在找幫手，去看看吧。'],
+    progress: '翡翠密林在黃金沙丘北邊。古樹王在森林中央的古樹之心。',
+    complete: ['古樹王……終於安靜下來了。', '它最後說了一句話：「地底的水晶在呼喚黑暗」。', '北邊的水晶洞窟，拜託你了。'],
+    objectives: [
+      { type: 'reach', text: '前往翡翠密林', map: 'jungle' },
+      { type: 'kill', text: '擊敗密林的怪物', monsters: ['mush_jungle', 'slime_vine', 'fox_leaf', 'ghost_firefly', 'sheep_moss', 'golem_moss'], count: 15, map: 'jungle' },
+      { type: 'boss', text: '擊敗翡翠古樹王', boss: 'boss_treant', map: 'jungle' },
+    ],
+    reward: { xp: 90000, potions: 8, scrollTier: 4 },
+  },
+  {
+    id: 'main16', kind: 'main', title: '晶甲蟹皇', giver: 'ranger', turnIn: 'miner', requires: ['main15'], minLevel: 70,
+    offer: ['水晶洞窟在密林北邊，裡面住著一位老礦工。', '洞窟深處的水晶吸收了太多魔力，養出了一隻巨大的蟹皇。', '小心，牠的晶浪會連續打兩波！'],
+    progress: '水晶洞窟在翡翠密林北邊。蟹皇在洞窟中央的水晶王座。',
+    complete: ['哈哈哈！蟹皇的水晶殼，夠我挖一輩子了！', '不過洞窟最深處有一道往下的裂縫……', '下面是冥界。活人去了，不一定回得來。'],
+    objectives: [
+      { type: 'reach', text: '前往水晶洞窟', map: 'crystal' },
+      { type: 'kill', text: '擊敗洞窟的怪物', monsters: ['slime_crystal', 'crab_crystal', 'ghost_prism', 'skel_miner', 'mush_glow', 'golem_crystal'], count: 15, map: 'crystal' },
+      { type: 'boss', text: '擊敗晶甲蟹皇', boss: 'boss_crystal', map: 'crystal' },
+    ],
+    reward: { xp: 115000, potions: 10, scrollTier: 6 },
+  },
+  {
+    id: 'main17', kind: 'main', title: '冥王', giver: 'miner', turnIn: 'ferry', requires: ['main16'], minLevel: 80,
+    offer: ['冥界幽谷……所有黑暗的源頭都在那裡。', '月蝕、法老的詛咒、古樹發狂，全是冥王搞的鬼。', '冥河擺渡人卡戎會帶你過河。'],
+    progress: '冥界幽谷在水晶洞窟北邊。冥王在幽谷中央的冥王殿。',
+    complete: ['……冥王竟然被活人打倒了。', '他消失前說，有人在天界操縱著一切。', '北邊的光之門通往天界神殿，那是世界誕生的地方。'],
+    objectives: [
+      { type: 'reach', text: '前往冥界幽谷', map: 'underworld' },
+      { type: 'kill', text: '擊敗冥界的怪物', monsters: ['skel_dark', 'ghost_soul', 'fox_hell', 'slime_dark', 'skel_lich', 'golem_bone'], count: 15, map: 'underworld' },
+      { type: 'boss', text: '擊敗冥王', boss: 'boss_hades', map: 'underworld' },
+    ],
+    reward: { xp: 140000, potions: 10, scrollTier: 6 },
+  },
+  {
+    id: 'main18', kind: 'main', title: '創世女神', giver: 'ferry', turnIn: 'elder', requires: ['main17'], minLevel: 90,
+    offer: ['天界神殿的創世女神，想把世界重新來過。', '她會先把整片大地照亮，只留下綠色的安全圈，接著光之浪潮會一排排掃過。', '躲進綠圈，再找到沒有紅色的那一條。最後一戰了，去吧！'],
+    progress: '天界神殿在冥界幽谷北邊。創世女神在神殿中央的創世祭壇。',
+    complete: ['你……真的回來了！', '從史萊姆到創世女神，櫻花村的新人變成了守護世界的英雄。', '（全部主線完成！可以繼續挑戰 Boss、收集神話裝備、練到 Lv.100。）'],
+    objectives: [
+      { type: 'reach', text: '前往天界神殿', map: 'heaven' },
+      { type: 'kill', text: '擊敗天界的怪物', monsters: ['sheep_angel', 'slime_holy', 'fox_celest', 'ghost_seraph', 'skel_valk', 'golem_titan'], count: 15, map: 'heaven' },
+      { type: 'boss', text: '擊敗創世女神', boss: 'boss_goddess', map: 'heaven' },
+    ],
+    reward: { xp: 170000, potions: 12 },
   },
 
   // ───────── 支線 ─────────
@@ -300,6 +362,22 @@ export const QUESTS: QuestDef[] = [
     objectives: [{ type: 'kill', text: '擊敗深淵的怪物', monsters: ['slime_moon', 'crab_moon', 'fox_moon', 'ghost_moon', 'golem_moon'], count: 15, map: 'abyss' }],
     reward: { xp: 30000, potions: 3 },
   },
+
+  // v2.0: one repeatable patrol per new map (a steady XP source besides grinding)
+  ...([
+    ['dunes', 'merchant', 'main13', '沙丘巡邏', ['slime_sand', 'crab_scorp', 'fox_sand', 'skel_mummy', 'ghost_mirage', 'golem_sand'], 36000, '沙漠商人的謝禮'],
+    ['jungle', 'ranger', 'main14', '密林巡邏', ['mush_jungle', 'slime_vine', 'fox_leaf', 'ghost_firefly', 'sheep_moss', 'golem_moss'], 46000, '精靈的祝福'],
+    ['crystal', 'miner', 'main15', '洞窟巡邏', ['slime_crystal', 'crab_crystal', 'ghost_prism', 'skel_miner', 'mush_glow', 'golem_crystal'], 58000, '礦工的私房藥水'],
+    ['underworld', 'ferry', 'main16', '冥界巡邏', ['skel_dark', 'ghost_soul', 'fox_hell', 'slime_dark', 'skel_lich', 'golem_bone'], 70000, '擺渡人的船票'],
+    ['heaven', 'angel', 'main17', '天界巡邏', ['sheep_angel', 'slime_holy', 'fox_celest', 'ghost_seraph', 'skel_valk', 'golem_titan'], 83000, '天使的祝福'],
+  ] as const).map(([map, giver, req, title, monsters, xp, gift]): QuestDef => ({
+    id: `side_${map}`, kind: 'side', title, giver, requires: [req], repeatable: true,
+    offer: ['這裡的怪物會不斷出現。', '每打倒 15 隻，就回來找我領賞吧。可以一直重複接。'],
+    progress: '這張地圖的任何怪物都算。',
+    complete: [`辛苦了，這是${gift}。`],
+    objectives: [{ type: 'kill', text: '擊敗這裡的怪物', monsters: [...monsters], count: 15, map }],
+    reward: { xp, potions: 3 },
+  })),
 ];
 
 export const questById = (id: string) => QUESTS.find(q => q.id === id)!;

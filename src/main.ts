@@ -3,6 +3,8 @@
  * Purpose: App flow — boot → title → class pick (live 3D preview) → control mode → camera calibration → play.
  * Use case: Entry point loaded by index.html.
  */
+import { rollItem } from './game/gear';
+import { routeTo } from './world/maps';
 import './style.css';
 import { Game } from './game/Game';
 import { localStore } from './game/Save';
@@ -31,6 +33,7 @@ async function boot() {
     throw e;
   }
   (window as any).__game = game;   // test/debug hook (used by the automated play-test)
+  (window as any).__test = { rollItem, routeTo };   // pure helpers for play-tests (drop tables, portal graph)
   settings = new SettingsPanel(game);
   backpack = new Backpack(game);
   (window as any).__bag = backpack;

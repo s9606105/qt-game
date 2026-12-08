@@ -23,14 +23,17 @@ await page.click('#btnNew'); if (await page.isVisible('#confirmNew')) await page
 await page.click('#btnPick'); await sleep(300); await page.click('#btnKb');
 await page.waitForSelector('#tutorial:not(.hidden)', { timeout: 60000 });
 await g(() => { window.__game.maxDt = 0.2; }); await page.click('#tutSkip'); await sleep(500);
-await g(() => { const G = window.__game; G.quests.state.done.push('main1', 'main2', 'main3', 'main4', 'main5', 'main6', 'main7', 'main8', 'main9', 'main10', 'main11', 'main12'); });
+await g(() => { const G = window.__game; G.quests.state.done.push('main1', 'main2', 'main3', 'main4', 'main5', 'main6', 'main7', 'main8', 'main9', 'main10', 'main11', 'main12', 'main13', 'main14', 'main15', 'main16', 'main17'); });
 
 const plan = [
   ['meadow', 'boss_slime', [105, -60], [-168, 0]], ['graveyard', 'boss_skel', [0, -60], [0, 142]], ['swamp', 'boss_mush', [80, 50], [-140, 0]],
   ['snowfield', 'boss_golem', [0, -70], [0, 160]], ['starshrine', 'boss_witch', [0, -60], [0, 135]], ['coralbay', 'boss_crab', [-30, -80], [0, 150]],
   ['volcano', 'boss_fox', [0, -80], [0, 146]], ['skycity', 'boss_sky', [0, -75], [0, 146]], ['abyss', 'boss_moon', [0, -60], [0, 132]],
+  // v2.0
+  ['dunes', 'boss_pharaoh', [0, -70], [0, 142]], ['jungle', 'boss_treant', [0, -70], [0, 142]], ['crystal', 'boss_crystal', [0, -60], [0, 138]],
+  ['underworld', 'boss_hades', [0, -60], [0, 138]], ['heaven', 'boss_goddess', [0, -60], [0, 138]],
 ];
-const SHOTS = new Set(['boss_slime:big', 'boss_skel:big', 'boss_crab:big', 'boss_sky:big', 'boss_fox:big', 'boss_moon:big']);
+const SHOTS = new Set(['boss_slime:big', 'boss_skel:big', 'boss_crab:big', 'boss_sky:big', 'boss_fox:big', 'boss_moon:big', 'boss_pharaoh:big', 'boss_treant:big', 'boss_crystal:big', 'boss_hades:small', 'boss_goddess:big']);
 
 /** Cast one ult with the hero at `place` ('stand' | 'safe'), return HP lost as a share of max HP. */
 async function cast(id, kind, place, heroLv) {
@@ -53,7 +56,7 @@ async function cast(id, kind, place, heroLv) {
     return { hold, t0: G.now, scale: d.scale };
   }, [id, kind, place, heroLv]);
   if (r.err || r.skip) return r;
-  if (SHOTS.has(`${id}:${kind}`) && place === 'stand' && heroLv < 99) {
+  if (SHOTS.has(`${id}:${kind}`) && place === 'stand') {
     await page.waitForFunction(([t0, h]) => window.__game.now > t0 + h * 0.55, [r.t0, r.hold], { timeout: 60000 });
     await g(() => { const G = window.__game; G.camDist = 22; });
     await sleep(200); await shot(`${id}-${kind}`); SHOTS.delete(`${id}:${kind}`);
@@ -73,13 +76,34 @@ for (const [map, id, bossAt, entry] of plan) {
   for (const kind of ['small', 'big']) {
     const pct = kind === 'big' ? 0.9 : 0.6;
     const a = await cast(id, kind, 'stand', lv);
-    const rain = id === 'boss_mush' && kind === 'small' || id === 'boss_witch' && kind === 'small' || id === 'boss_fox' && kind === 'small';
+    const rain = id === 'boss_mush' && kind === 'small' || id === 'boss_witch' && kind === 'small' || id === 'boss_fox' && kind === 'small' || id === 'boss_treant' && kind === 'big';
     const centreSafe = id === 'boss_moon' && kind === 'small';
     if (centreSafe) check(a.lost < 0.02, `${id} ${kind}: standing in the centre of the scythe ring is safe (lost ${(a.lost * 100).toFixed(0)}%)`);
     else if (rain) check(Math.abs(a.lost - pct) < 0.05, `${id} ${kind}: every drop lands on a still hero, ~${pct * 100}% in total (lost ${(a.lost * 100).toFixed(0)}%)`);
     else check(Math.abs(a.lost - pct) < 0.04, `${id} ${kind}: still hero loses ~${pct * 100}% (lost ${(a.lost * 100).toFixed(0)}%, hold ${a.hold?.toFixed(1)}s)`);
     const s = await cast(id, kind, 'safe', lv);
     if (!s.skip) check(s.lost < 0.02, `${id} ${kind}: safe spot takes no damage (lost ${(s.lost * 100).toFixed(0)}%)`);
+  }
+  // v2.0 two-wave ults: the second wave is drawn only after its delay, around where the hero is THEN.
+  if (id === 'boss_pharaoh') {
+    // 法老的詛咒: run to the boss (inside the donut), then out of the inner circle once it appears
+    const r = await g(async (id) => { const G = window.__game, P = G.player, b = G.bossAlive.get(id); P.hp = P.maxHp; P.dead = false; P.invulnUntil = 0; G.later = [];
+      Object.assign(b, { ultSmallT: 1e9, ultBigT: 1e9, ultMarks: [], bossSpecialT: 1e9, attackT: G.now + 1e9 });
+      P.pos.set(b.pos.x, 0, b.pos.z + 10); const h = G.bossUlt(b, 'big'); b.setState('cast'); b.castUntil = G.now + h; P.pos.set(b.pos.x + 2, 0, b.pos.z + 2); return { h, t0: G.now }; }, id);
+    await page.waitForFunction(([t0]) => window.__game.now > t0 + 2.85, [r.t0], { timeout: 60000 });
+    await g((id) => { const G = window.__game, b = G.bossAlive.get(id); G.player.pos.set(b.pos.x, 0, b.pos.z + 12); }, id);
+    await page.waitForFunction(([t0, h]) => window.__game.now > t0 + h + 0.4, [r.t0, r.h], { timeout: 60000 });
+    check(await g(() => window.__game.player.hp === window.__game.player.maxHp), 'boss_pharaoh big: in → out dodges both waves');
+  }
+  if (id === 'boss_hades') {
+    // 冥府鎖鏈: stay in the hole for the ring, then step out before the centre lands
+    const r = await g(async (id) => { const G = window.__game, P = G.player, b = G.bossAlive.get(id); P.hp = P.maxHp; P.dead = false; P.invulnUntil = 0; G.later = [];
+      Object.assign(b, { ultSmallT: 1e9, ultBigT: 1e9, ultMarks: [], bossSpecialT: 1e9, attackT: G.now + 1e9 });
+      P.pos.set(b.pos.x, 0, b.pos.z + 10); const h = G.bossUlt(b, 'small'); b.setState('cast'); b.castUntil = G.now + h; return { h, t0: G.now }; }, id);
+    await page.waitForFunction(([t0]) => window.__game.now > t0 + 1.8, [r.t0], { timeout: 60000 });
+    await g(() => { const P = window.__game.player; P.pos.x += 5; });
+    await page.waitForFunction(([t0, h]) => window.__game.now > t0 + h + 0.4, [r.t0, r.h], { timeout: 60000 });
+    check(await g(() => window.__game.player.hp === window.__game.player.maxHp), 'boss_hades small: stay, then leave dodges both waves');
   }
   if (id === 'boss_skel') {
     const o = await cast(id, 'big', 'stand', lv + 10);
