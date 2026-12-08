@@ -74,9 +74,40 @@ export const QUESTS: QuestDef[] = [
     id: 'main5', kind: 'main', title: '亡靈騎士王', giver: 'guard', turnIn: 'elder', requires: ['main4'], minLevel: 10,
     offer: ['墓地深處有一位「亡靈騎士王」，所有骷髏都聽牠的命令。', '這是最後的戰鬥了。準備好藥水，穿過森林北邊的門吧。', '打倒牠之後，回去向村長報告。'],
     progress: '亡靈騎士王在亡靈墓地深處、紫色光柱的地方。',
-    complete: ['你打倒了亡靈騎士王！？', '櫻花村……不，整個王國都會記得你的名字。', '（主線完成！可以繼續自由探索、收集全部技能。）'],
+    complete: ['你打倒了亡靈騎士王！？', '櫻花村……不，整個王國都會記得你的名字。', '……只是最近，北方一直傳來奇怪的地鳴。等你準備好了再來找我。'],
     objectives: [{ type: 'boss', text: '擊敗亡靈騎士王', boss: 'boss_skel', map: 'graveyard' }],
     reward: { xp: 1500, potions: 5 },
+  },
+
+  {
+    id: 'main6', kind: 'main', title: '北方的地鳴', giver: 'elder', turnIn: 'traveler', requires: ['main5'], minLevel: 15,
+    offer: ['地鳴是從墓地東邊的冰晶雪原傳來的。', '有位叫席拉的旅人在雪原入口紮營，她應該知道些什麼。', '路上的雪原怪物很凶，先清掉一些再去找她吧。'],
+    progress: '冰晶雪原在亡靈墓地東邊的傳送門。',
+    complete: ['你就是村長說的冒險者？', '地鳴的源頭是北邊祭壇的「冰晶魔像王」，它醒過來了。'],
+    objectives: [
+      { type: 'reach', text: '前往冰晶雪原', map: 'snowfield' },
+      { type: 'kill', text: '擊敗雪原的怪物', monsters: ['slime_ice', 'ghost_snow', 'golem_ice', 'skel_frost'], count: 8, map: 'snowfield' },
+    ],
+    reward: { xp: 1600, potions: 3 },
+  },
+  {
+    id: 'main7', kind: 'main', title: '冰晶魔像王', giver: 'traveler', requires: ['main6'], minLevel: 18,
+    offer: ['冰晶魔像王的拳頭會震出兩圈衝擊波。', '第一圈打完別急著靠近，第二圈更大——用翻滾穿過去！', '打倒它，地鳴應該就會停了。'],
+    progress: '冰晶魔像王在雪原北邊、藍色光柱的祭壇。記得第二圈衝擊波要翻滾。',
+    complete: ['地鳴停了……謝謝你。', '可是魔像的核心裡刻著星星的圖案，好像是從更北邊的「星之神殿」被操縱的。'],
+    objectives: [{ type: 'boss', text: '擊敗冰晶魔像王', boss: 'boss_golem', map: 'snowfield' }],
+    reward: { xp: 3500, potions: 4 },
+  },
+  {
+    id: 'main8', kind: 'main', title: '星夜魔女', giver: 'traveler', turnIn: 'elder', requires: ['main7'], minLevel: 24,
+    offer: ['星之神殿裡住著「星夜魔女」，是她把亡靈和魔像喚醒的。', '她會降下流星雨，還會瞬間移動。站著不動就會被砸中！', '這是最後的旅程了。打倒她之後，回櫻花村向村長報告吧。'],
+    progress: '星之神殿在冰晶雪原北邊的傳送門。流星雨要一直移動、必要時翻滾。',
+    complete: ['你……打倒了星夜魔女？', '天空恢復平靜了。櫻花村的英雄，謝謝你。', '（全部主線完成！可以繼續挑戰 Boss、收集所有技能、練到 Lv.30。）'],
+    objectives: [
+      { type: 'reach', text: '前往星之神殿', map: 'starshrine' },
+      { type: 'boss', text: '擊敗星夜魔女', boss: 'boss_witch', map: 'starshrine' },
+    ],
+    reward: { xp: 8000, potions: 5 },
   },
 
   // ───────── 支線 ─────────
@@ -111,6 +142,46 @@ export const QUESTS: QuestDef[] = [
     complete: ['商隊終於能安心上路了。', '這本卷軸是商隊送你的謝禮。'],
     objectives: [{ type: 'kill', text: '擊敗骷髏盜賊', monsters: ['skel_rog'], count: 5, map: 'forest' }],
     reward: { xp: 400, scrollTier: 2 },
+  },
+  {
+    id: 'side_swamp', kind: 'side', title: '溼地調查', giver: 'hunter', requires: ['main4'],
+    offer: ['森林東邊有一片溼地，聽說長滿了會走路的蘑菇。', '有個怪博士在那裡做研究，幫我去看看他還活著沒。'],
+    progress: '蘑菇溼地在迷霧森林東邊的傳送門。',
+    complete: ['博士沒事？那就好。', '那傢伙每次都不回信，害我擔心。'],
+    objectives: [{ type: 'talk', text: '在蘑菇溼地找到菇菇博士', npc: 'botanist', map: 'swamp', line: '獵人巴魯叫你來的？我很好啊，只是忙著研究忘了回信，哈哈！' }],
+    reward: { xp: 500, potions: 2 },
+  },
+  {
+    id: 'side_spore', kind: 'side', title: '發光孢子', giver: 'botanist', requires: ['main4'],
+    offer: ['你看，這些蘑菇怪身上的孢子會發光！', '幫我收集 6 個「發光孢子」做研究好嗎？打倒蘑菇怪就有機會掉落。', '小心，牠們每打三下就會噴一次孢子雲。'],
+    progress: '打倒小蘑菇或毒傘蘑菇就有機會拿到發光孢子。',
+    complete: ['太棒了！這樣研究就能繼續了。', '這些是用孢子做的藥水，效果很好喔。'],
+    objectives: [{ type: 'collect', text: '收集發光孢子', item: 'spore', icon: '✨', from: ['mush_s', 'mush_big'], chance: 0.4, count: 6, map: 'swamp' }],
+    reward: { xp: 1200, potions: 4 },
+  },
+  {
+    id: 'side_mushking', kind: 'side', title: '蘑菇大王', giver: 'botanist', requires: ['side_spore'], minLevel: 14,
+    offer: ['所有蘑菇怪都聽「蘑菇大王」的命令。', '牠會在你站的地方降下孢子雨，記得一直移動！', '打倒牠，溼地就安全了。'],
+    progress: '蘑菇大王在溼地東邊、綠色光柱的王座。',
+    complete: ['你連大王都打倒了！', '這本卷軸是我壓箱底的收藏，送你吧。'],
+    objectives: [{ type: 'boss', text: '擊敗蘑菇大王', boss: 'boss_mush', map: 'swamp' }],
+    reward: { xp: 2500, scrollTier: 3 },
+  },
+  {
+    id: 'side_ghost', kind: 'side', title: '雪女的哭聲', giver: 'traveler', requires: ['main6'],
+    offer: ['晚上總聽到雪女幽靈的哭聲，害我睡不著……', '牠們會一次射三發冰彈，從縫隙中間側身閃過就好。', '幫我打倒 8 隻吧。'],
+    progress: '雪女幽靈在雪原各處飄來飄去。',
+    complete: ['終於安靜了，今晚可以好好睡一覺。', '這是我在路上撿到的卷軸，給你。'],
+    objectives: [{ type: 'kill', text: '擊敗雪女幽靈', monsters: ['ghost_snow'], count: 8, map: 'snowfield' }],
+    reward: { xp: 2200, scrollTier: 2 },
+  },
+  {
+    id: 'side_crystal', kind: 'side', title: '冰晶核心', giver: 'traveler', requires: ['main6'], minLevel: 19,
+    offer: ['冰岩魔像胸口那顆發光的核心，可以做成很棒的暖爐。', '牠們很硬，攻擊打下去會被盔甲擋掉一部分。', '幫我收集 4 個冰晶核心好嗎？'],
+    progress: '打倒冰岩魔像就有機會拿到冰晶核心。牠舉起雙手時快跑開！',
+    complete: ['好暖和……謝謝你！', '藥水分你一些，路上小心。'],
+    objectives: [{ type: 'collect', text: '收集冰晶核心', item: 'core', icon: '💎', from: ['golem_ice'], chance: 0.5, count: 4, map: 'snowfield' }],
+    reward: { xp: 2600, potions: 4 },
   },
 ];
 

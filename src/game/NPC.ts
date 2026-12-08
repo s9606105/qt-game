@@ -11,7 +11,7 @@ import { heightAt } from '../world/terrain';
 import { ALL_WEAPONS } from './Player';
 import type { NpcDef } from '../world/maps';
 
-const PROPS: Record<string, string[]> = { elder: ['Spellbook'], guard: ['1H_Sword', 'Round_Shield'], hunter: ['Mug'], florist: [], kid: [] };
+const PROPS: Record<string, string[]> = { elder: ['Spellbook'], guard: ['1H_Sword', 'Round_Shield'], hunter: ['Mug'], florist: [], kid: [], botanist: ['Spellbook_open'], traveler: ['Knife'] };
 
 /** Procedural cat: owned geometry/materials, disposed with the NPC. Time: O(1) */
 function buildCat(): THREE.Group {

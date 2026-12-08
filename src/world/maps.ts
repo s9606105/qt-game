@@ -5,7 +5,7 @@
  *           Adding a map = adding one entry here (no engine code), which is also the shape a server would send later.
  */
 
-export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard';
+export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine';
 
 export interface Seg { a: [number, number]; b: [number, number]; }
 export interface Flat { x: number; z: number; r0: number; r1: number; h: number; }
@@ -40,7 +40,12 @@ export interface MapDef {
   paths: Seg[];
   palette: { grassA: string; grassB: string; grassDark: string; path: string; plaza: string; rock: string; bladeBase: string; bladeTip: string };
   sky: { top: string; mid: string; bottom: string; fog: string; fogNear: number; fogFar: number; hemi: string; ground: string; sun: number };
-  foliage: { trees: number; cluster: number; sakura: number; leaf: string; leafHue: [number, number, number]; rocks: number; flowers: number; petals: boolean; bareTrees?: number };
+  foliage: { trees: number; cluster: number; sakura: number; leaf: string; leafHue: [number, number, number]; rocks: number; flowers: number; petals: boolean; bareTrees?: number;
+    /** floating particles drifting around the player */
+    particles?: 'petal' | 'snow' | 'spore' | 'star';
+    /** signature scenery so each map reads differently at a glance */
+    props?: { kind: 'mushroom' | 'crystal'; count: number; color: string; color2: string }[];
+    flowerColors?: string[] };
   village?: boolean;
   ruins?: { x: number; z: number; n: number; glow: string }[];
   /** Monster pools by distance from `spawnOrigin` (first band whose d is larger wins). Empty = safe zone. */
@@ -111,9 +116,9 @@ export const MAPS: Record<MapId, MapDef> = {
   forest: {
     id: 'forest', name: '迷霧森林', subtitle: '骷髏開始出沒的地方', recLevel: 'Lv.6–14', seed: 37,
     size: 440, playRadius: 180, base: 1.4, amp: 13, hills: 5,
-    flats: [{ x: 0, z: 168, r0: 10, r1: 24, h: 2.5 }, { x: 0, z: -168, r0: 10, r1: 24, h: 3 }],
-    lakes: [{ x: 70, z: 20, r: 22 }],
-    paths: [P(0, 170, -30, 80), P(-30, 80, 20, -20), P(20, -20, 0, -170)],
+    flats: [{ x: 0, z: 168, r0: 10, r1: 24, h: 2.5 }, { x: 0, z: -168, r0: 10, r1: 24, h: 3 }, { x: 168, z: 0, r0: 10, r1: 24, h: 3 }],
+    lakes: [{ x: 70, z: 60, r: 22 }],
+    paths: [P(0, 170, -30, 80), P(-30, 80, 20, -20), P(20, -20, 0, -170), P(20, -20, 170, 0)],
     palette: { grassA: '#6fb45e', grassB: '#93c96b', grassDark: '#3f8a4c', path: '#c9a77a', plaza: '#d8c4a2', rock: '#9b97ad', bladeBase: '#2f6b35', bladeTip: '#8fc25a' },
     sky: { top: '#6aa8e6', mid: '#c4dcef', bottom: '#e8f2ec', fog: '#c8dcd6', fogNear: 50, fogFar: 230, hemi: '#dcefff', ground: '#6aa860', sun: 2.0 },
     foliage: { trees: 900, cluster: -0.2, sakura: 0.08, leaf: '#4fa860', leafHue: [0.3, 0.45, 0.4], rocks: 160, flowers: 1600, petals: false },
@@ -128,6 +133,7 @@ export const MAPS: Record<MapId, MapDef> = {
     portals: [
       { id: 'south', x: 0, z: 170, to: 'village', toPortal: 'north', label: '→ 櫻花村' },
       { id: 'north', x: 0, z: -170, to: 'graveyard', toPortal: 'south', label: '→ 亡靈墓地' },
+      { id: 'east', x: 170, z: 0, to: 'swamp', toPortal: 'west', label: '→ 蘑菇溼地' },
     ],
     npcs: [],
     start: [0, 160],
@@ -136,9 +142,9 @@ export const MAPS: Record<MapId, MapDef> = {
   graveyard: {
     id: 'graveyard', name: '亡靈墓地', subtitle: '亡靈騎士王沉睡之地', recLevel: 'Lv.12+', seed: 53,
     size: 400, playRadius: 160, base: 1.0, amp: 8, hills: 3,
-    flats: [{ x: 0, z: 150, r0: 10, r1: 24, h: 2 }, { x: 0, z: -60, r0: 20, r1: 36, h: 2 }],
+    flats: [{ x: 0, z: 150, r0: 10, r1: 24, h: 2 }, { x: 0, z: -60, r0: 20, r1: 36, h: 2 }, { x: 148, z: -20, r0: 10, r1: 24, h: 2 }],
     lakes: [],
-    paths: [P(0, 152, 0, 60), P(0, 60, 0, -60)],
+    paths: [P(0, 152, 0, 60), P(0, 60, 0, -60), P(0, 60, 150, -20)],
     palette: { grassA: '#8f9a78', grassB: '#a7a88a', grassDark: '#6b7464', path: '#b8a98f', plaza: '#c5bccc', rock: '#8c87a0', bladeBase: '#4d5a45', bladeTip: '#a9a37a' },
     sky: { top: '#5a4f8f', mid: '#a593c4', bottom: '#f0c9d8', fog: '#b9a9cf', fogNear: 60, fogFar: 240, hemi: '#d8ccff', ground: '#7a7a6a', sun: 1.7 },
     foliage: { trees: 160, cluster: 0.1, sakura: 0.1, leaf: '#6c8a7a', leafHue: [0.42, 0.18, 0.42], rocks: 260, flowers: 600, petals: false, bareTrees: 0.5 },
@@ -150,9 +156,93 @@ export const MAPS: Record<MapId, MapDef> = {
     ],
     maxMonsters: 16,
     bosses: [{ id: 'boss_skel', x: 0, z: -60, label: '亡靈墓地' }],
-    portals: [{ id: 'south', x: 0, z: 152, to: 'forest', toPortal: 'north', label: '→ 迷霧森林' }],
+    portals: [
+      { id: 'south', x: 0, z: 152, to: 'forest', toPortal: 'north', label: '→ 迷霧森林' },
+      { id: 'east', x: 150, z: -20, to: 'snowfield', toPortal: 'south', label: '→ 冰晶雪原' },
+    ],
     npcs: [],
     start: [0, 142],
+  },
+
+  swamp: {
+    id: 'swamp', name: '蘑菇溼地', subtitle: '巨大蘑菇與鬼火的沼澤', recLevel: 'Lv.12–18', seed: 71,
+    size: 420, playRadius: 170, base: 0.9, amp: 5, hills: 2,
+    flats: [{ x: -160, z: 0, r0: 10, r1: 24, h: 2 }, { x: 80, z: 50, r0: 18, r1: 34, h: 1.8 }],
+    lakes: [{ x: -60, z: -60, r: 20 }, { x: 10, z: 70, r: 18 }, { x: 60, z: -50, r: 24 }, { x: -90, z: 80, r: 16 }, { x: 120, z: -100, r: 18 }],
+    paths: [P(-162, 0, -60, 10), P(-60, 10, 20, 0), P(20, 0, 80, 50)],
+    palette: { grassA: '#7fa86a', grassB: '#98b874', grassDark: '#557a52', path: '#b59a74', plaza: '#c8b48e', rock: '#8f8aa3', bladeBase: '#35603a', bladeTip: '#9cc06a' },
+    sky: { top: '#7aa7c8', mid: '#c8dccd', bottom: '#f2e6d0', fog: '#b9d1bf', fogNear: 40, fogFar: 200, hemi: '#e0f5e8', ground: '#6a8a5a', sun: 1.9 },
+    foliage: { trees: 260, cluster: 0.05, sakura: 0, leaf: '#5d9a6a', leafHue: [0.33, 0.35, 0.42], rocks: 90, flowers: 2200, petals: false, particles: 'spore',
+      flowerColors: ['#e9ff8a', '#bfffd8', '#d8b5ff'],
+      props: [{ kind: 'mushroom', count: 70, color: '#ff6f7f', color2: '#ffffff' }, { kind: 'mushroom', count: 40, color: '#9b6bff', color2: '#e9ff8a' }] },
+    ruins: [{ x: 80, z: 50, n: 8, glow: '#b6ff6b' }],
+    spawnOrigin: [-162, 0],
+    bands: [
+      { d: 90, pool: ['mush_s', 'slime_tox', 'mush_s'] },
+      { d: 180, pool: ['mush_s', 'slime_tox', 'ghost_wisp', 'mush_big'] },
+      { d: 1e9, pool: ['mush_big', 'ghost_wisp', 'slime_tox'] },
+    ],
+    maxMonsters: 16,
+    bosses: [{ id: 'boss_mush', x: 80, z: 50, label: '蘑菇王座' }],
+    portals: [{ id: 'west', x: -162, z: 0, to: 'forest', toPortal: 'east', label: '→ 迷霧森林' }],
+    npcs: [
+      { id: 'botanist', name: '菇菇博士', title: '蘑菇研究家', model: 'Mage', x: -138, z: 8, yaw: -1.4, idle: '這裡的孢子會讓人頭昏，戰鬥時別站在黃色雲霧裡喔。' },
+    ],
+    start: [-150, 0],
+  },
+
+  snowfield: {
+    id: 'snowfield', name: '冰晶雪原', subtitle: '冰岩魔像守護的永凍之地', recLevel: 'Lv.16–24', seed: 89,
+    size: 460, playRadius: 185, base: 1.6, amp: 14, hills: 6,
+    flats: [{ x: 0, z: 175, r0: 10, r1: 24, h: 3 }, { x: 0, z: -70, r0: 20, r1: 38, h: 4 }, { x: 0, z: -175, r0: 10, r1: 24, h: 4 }],
+    lakes: [{ x: -80, z: 40, r: 26 }],
+    paths: [P(0, 177, 20, 60), P(20, 60, 0, -70), P(0, -70, 0, -177)],
+    palette: { grassA: '#eef5ff', grassB: '#dbe9fb', grassDark: '#c4d6ef', path: '#c9d3e6', plaza: '#e6edf8', rock: '#a7b4cc', bladeBase: '#9fb8d6', bladeTip: '#ffffff' },
+    sky: { top: '#7fb6ff', mid: '#d6e8ff', bottom: '#fff4fb', fog: '#e4eeff', fogNear: 70, fogFar: 300, hemi: '#f0f6ff', ground: '#c6d8f0', sun: 2.2 },
+    foliage: { trees: 300, cluster: 0.1, sakura: 0, leaf: '#f4f8ff', leafHue: [0.58, 0.35, 0.92], rocks: 160, flowers: 500, petals: false, particles: 'snow',
+      flowerColors: ['#bfe8ff', '#ffffff'],
+      props: [{ kind: 'crystal', count: 90, color: '#9fe3ff', color2: '#5fc8ff' }] },
+    ruins: [{ x: 0, z: -70, n: 10, glow: '#7fd4ff' }],
+    spawnOrigin: [0, 177],
+    bands: [
+      { d: 100, pool: ['slime_ice', 'slime_ice', 'ghost_snow'] },
+      { d: 200, pool: ['slime_ice', 'ghost_snow', 'golem_ice'] },
+      { d: 1e9, pool: ['golem_ice', 'skel_frost', 'ghost_snow'] },
+    ],
+    maxMonsters: 14,
+    bosses: [{ id: 'boss_golem', x: 0, z: -70, label: '冰晶祭壇' }],
+    portals: [
+      { id: 'south', x: 0, z: 177, to: 'graveyard', toPortal: 'east', label: '→ 亡靈墓地' },
+      { id: 'north', x: 0, z: -177, to: 'starshrine', toPortal: 'south', label: '→ 星之神殿' },
+    ],
+    npcs: [
+      { id: 'traveler', name: '席拉', title: '雪地旅人', model: 'Rogue_Hooded', x: 12, z: 158, yaw: 3, idle: '好冷……北邊的祭壇一直傳來地鳴聲。' },
+    ],
+    start: [0, 165],
+  },
+
+  starshrine: {
+    id: 'starshrine', name: '星之神殿', subtitle: '星夜魔女沉睡的天空遺跡', recLevel: 'Lv.24–30', seed: 97,
+    size: 400, playRadius: 160, base: 2, amp: 9, hills: 4,
+    flats: [{ x: 0, z: 152, r0: 10, r1: 24, h: 3 }, { x: 0, z: -60, r0: 24, r1: 40, h: 3 }],
+    lakes: [{ x: 70, z: 50, r: 18 }, { x: -70, z: 40, r: 18 }],
+    paths: [P(0, 152, 0, 20), P(0, 20, 0, -60)],
+    palette: { grassA: '#6f78b8', grassB: '#8b8fd0', grassDark: '#4f5794', path: '#d8cdea', plaza: '#e8def5', rock: '#9b8fc4', bladeBase: '#3e4688', bladeTip: '#b8a8ff' },
+    sky: { top: '#141a46', mid: '#4a3f8f', bottom: '#ff9fd0', fog: '#5a4f99', fogNear: 60, fogFar: 260, hemi: '#c0b4ff', ground: '#4a4f8a', sun: 1.5 },
+    foliage: { trees: 120, cluster: 0.2, sakura: 0.6, leaf: '#b8a8ff', leafHue: [0.72, 0.5, 0.7], rocks: 120, flowers: 2600, petals: false, particles: 'star',
+      flowerColors: ['#fff3a8', '#ffffff', '#ff9ef0', '#9fe3ff'],
+      props: [{ kind: 'crystal', count: 110, color: '#ffe27a', color2: '#ff9ef0' }] },
+    ruins: [{ x: 0, z: -60, n: 14, glow: '#ff9ef0' }, { x: 0, z: 20, n: 6, glow: '#ffe27a' }],
+    spawnOrigin: [0, 152],
+    bands: [
+      { d: 90, pool: ['slime_star', 'ghost_star', 'slime_star'] },
+      { d: 1e9, pool: ['ghost_star', 'golem_star', 'skel_star', 'slime_star'] },
+    ],
+    maxMonsters: 14,
+    bosses: [{ id: 'boss_witch', x: 0, z: -60, label: '星之祭壇' }],
+    portals: [{ id: 'south', x: 0, z: 152, to: 'snowfield', toPortal: 'north', label: '→ 冰晶雪原' }],
+    npcs: [],
+    start: [0, 140],
   },
 };
 
