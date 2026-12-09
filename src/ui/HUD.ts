@@ -24,6 +24,8 @@ export class HUD {
   private labelLayer = $('#labels');
   private mini = $<HTMLCanvasElement>('#minimap');
   private camCanvas = $<HTMLCanvasElement>('#camPreview');
+  /** Minimap ground colour: the current map's grass (sand in the dunes, snow on the snowfield…). */
+  miniBg = 'rgba(160,220,140,.85)';
   onEquip: ((skillId: string, slot: number) => void) | null = null;
 
   show(on: boolean) { this.root.classList.toggle('hidden', !on); }
@@ -237,15 +239,25 @@ export class HUD {
   }
 
   /** Minimap: north-up, player-centred. Time: O(dots) */
-  minimap(player: THREE.Vector3, yaw: number, camYaw: number, dots: { x: number; z: number; c: string; r?: number }[]) {
+  minimap(player: THREE.Vector3, yaw: number, camYaw: number, dots: { x: number; z: number; c: string; r?: number }[], route: { x: number; z: number }[] | null = null) {
     const c = this.mini, g = c.getContext('2d')!;
     const W = c.width, S = W / 2 / 70; // 70 m radius
     g.clearRect(0, 0, W, W);
     g.save(); g.beginPath(); g.arc(W / 2, W / 2, W / 2 - 2, 0, Math.PI * 2); g.clip();
-    g.fillStyle = 'rgba(160,220,140,.85)'; g.fillRect(0, 0, W, W);
+    g.fillStyle = this.miniBg; g.globalAlpha = 0.9; g.fillRect(0, 0, W, W); g.globalAlpha = 1;
     for (const d of dots) {
       const x = W / 2 + (d.x - player.x) * S, y = W / 2 + (d.z - player.z) * S;
       g.fillStyle = d.c; g.beginPath(); g.arc(x, y, d.r ?? 3, 0, Math.PI * 2); g.fill();
+    }
+    // 大地圖 auto-walk route: dashed line + flag at its end
+    if (route?.length) {
+      g.strokeStyle = '#ff4f8f'; g.lineWidth = 3; g.setLineDash([6, 5]); g.lineCap = 'round';
+      g.beginPath(); g.moveTo(W / 2, W / 2);
+      for (const q of route) g.lineTo(W / 2 + (q.x - player.x) * S, W / 2 + (q.z - player.z) * S);
+      g.stroke(); g.setLineDash([]);
+      const e = route[route.length - 1];
+      g.font = '16px sans-serif'; g.textAlign = 'center';
+      g.fillText('🚩', W / 2 + (e.x - player.x) * S + 4, W / 2 + (e.z - player.z) * S - 2);
     }
     // view cone + player arrow
     g.translate(W / 2, W / 2);

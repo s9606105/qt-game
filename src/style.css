@@ -72,8 +72,55 @@ h2 { margin: 0; font-size: 30px; color: #fff; text-shadow: 0 3px 0 var(--lav), 0
 #mapWrap { position: absolute; right: 16px; top: 16px; width: 170px; height: 170px; border-radius: 50%; border: 5px solid #fff; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 #mapWrap .n { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); font-weight: 800; color: #fff; background: var(--pink); border-radius: 999px; padding: 0 8px; font-size: 12px; }
 #minimap { border-radius: 50%; }
-#topBtns { position: absolute; right: 18px; top: 196px; display: flex; gap: 8px; }
-#topBtns button { width: 44px; height: 44px; padding: 0; font-size: 18px; }
+#mapWrap { cursor: zoom-in; transition: transform .15s; pointer-events: auto; }
+#mapWrap:hover { transform: scale(1.03); }
+#mapWrap .zoom { position: absolute; right: 2px; bottom: 6px; width: 30px; height: 30px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 15px; box-shadow: 0 3px 8px rgba(0,0,0,.18); }
+/* Menu under the minimap: exactly the minimap's width, two tidy rows — big 地圖 / 副本 on top, the rest below. */
+#topBtns { position: absolute; right: 16px; top: 194px; width: 170px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#topBtns .hb { position: relative; height: 50px; padding: 4px 0 0; border-radius: 14px; border: 3px solid #fff; color: var(--ink); font-size: 11px; font-weight: 800;
+  background: rgba(255,255,255,.92); box-shadow: 0 4px 0 #f0c6da, 0 6px 14px rgba(0,0,0,.1); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+#topBtns .hb i { font-style: normal; font-size: 18px; line-height: 1; }
+#topBtns .hb kbd { position: absolute; top: -6px; right: -4px; font: 700 9px var(--font); background: var(--ink); color: #fff; border-radius: 6px; padding: 1px 4px; opacity: .75; }
+#topBtns .hb:hover { background: #fff0f6; }
+#topBtns #btnMap, #topBtns #btnDungeon { grid-column: span 2; flex-direction: row; gap: 6px; font-size: 14px; height: 42px; padding: 0; }
+#topBtns #btnMap i, #topBtns #btnDungeon i { font-size: 20px; }
+#topBtns .hb.hot { color: #fff; background: linear-gradient(180deg, #ffa7c9, #ff6fa5); box-shadow: 0 4px 0 #d94f86, 0 6px 14px rgba(255,111,165,.35); }
+#topBtns .hb.hot:hover { background: linear-gradient(180deg, #ffb8d4, #ff82b2); }
+/* 7th button (暫停) would orphan a third row: it sits as a small round chip on the minimap's lower-left instead */
+#topBtns #btnPause { position: absolute; left: -2px; top: -52px; width: 34px; height: 34px; border-radius: 50%; padding: 0; }
+#topBtns #btnPause span, #topBtns #btnPause kbd { display: none; }
+#topBtns #btnPause i { font-size: 14px; }
+
+/* ── 🗺 大地圖 ── */
+#worldmap { z-index: 34; }
+#worldmap h2 small { display: block; margin-top: 2px; }
+.wmWrap { display: flex; gap: 18px; align-items: stretch; text-align: left; }
+#wmCanvas { width: min(560px, 62vh); height: min(560px, 62vh); border-radius: 24px; border: 4px solid #fff; box-shadow: 0 8px 24px rgba(80,50,120,.2); cursor: crosshair; background: #cfe6ff; }
+.wmWrap aside { width: 250px; display: flex; flex-direction: column; gap: 10px; }
+.wmWrap aside h4 { margin: 6px 0 0; font-size: 14px; } .wmWrap aside h4 small { opacity: .6; font-weight: 700; }
+#wmMaps { display: flex; flex-direction: column; gap: 5px; max-height: 34vh; overflow: auto; padding: 2px 4px 6px 2px; }
+.wmMap { font-size: 13px; padding: 6px 12px; text-align: left; display: flex; justify-content: space-between; box-shadow: 0 3px 0 #d94f86; }
+.wmMap small { opacity: .85; font-weight: 700; }
+.wmMap.locked { background: linear-gradient(180deg, #d8d0e0, #b8aec4); box-shadow: 0 3px 0 #958aa4; }
+.wmNote { font-size: 13px; background: var(--cream); border-radius: 12px; padding: 8px 10px; }
+.wmLegend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; font-weight: 700; opacity: .8; }
+.wmLegend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #ccc; margin-right: 3px; vertical-align: -1px; }
+#worldmap .g, #dungeons .g { display: block; font-size: 11px; opacity: .85; font-weight: 700; }
+#wmQuest { font-size: 16px; padding: 10px 14px; }
+
+/* ── ⚔️ 副本 ── */
+#dungeons { width: min(760px, 94vw); z-index: 34; }
+#dgList { display: flex; flex-direction: column; gap: 12px; margin: 6px 0 10px; text-align: left; }
+.dg { display: flex; gap: 14px; align-items: center; background: #fff; border-radius: 22px; padding: 14px 16px; box-shadow: 0 8px 22px rgba(80,50,120,.12); border: 3px solid var(--pink2); }
+.dg.locked { filter: grayscale(.6); opacity: .8; }
+.dgIcon { font-size: 46px; width: 64px; text-align: center; }
+.dgBody { flex: 1; } .dgBody h3 { margin: 0 0 4px; font-size: 20px; } .dgBody h3 small { font-size: 12px; opacity: .6; }
+.dgBody p { margin: 0 0 6px; font-size: 13px; }
+.dgStats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.dgReward { margin-top: 6px; font-size: 12px; background: var(--cream); border-radius: 10px; padding: 5px 8px; }
+.dg button.go { min-width: 150px; }
+.dg button.go[disabled] { filter: grayscale(1); opacity: .7; cursor: not-allowed; }
+#dgMsg { min-height: 20px; font-weight: 800; color: #e0457b; margin-bottom: 8px; }
 #bossbar { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: min(520px, 40vw); text-align: center; }
 #bossName { font-weight: 800; color: #fff; font-size: 18px; text-shadow: 0 2px 0 #8a3cff, 0 4px 10px rgba(0,0,0,.3); }
 .bb { height: 18px; background: rgba(40,20,60,.6); border: 3px solid #fff; border-radius: 999px; overflow: hidden; }
@@ -157,13 +204,12 @@ h2 { margin: 0; font-size: 30px; color: #fff; text-shadow: 0 3px 0 var(--lav), 0
 #hurtFx { position: fixed; inset: 0; pointer-events: none; z-index: 8; box-shadow: inset 0 0 120px rgba(255,40,80,.0); }
 body.hurt #hurtFx { animation: hurt .4s; }
 @keyframes hurt { 0% { box-shadow: inset 0 0 140px rgba(255,40,80,.65); } 100% { box-shadow: inset 0 0 140px rgba(255,40,80,0); } }
-@media (max-width: 1100px) { #quest { right: 16px; top: 250px; } }
+@media (max-width: 1100px) { #quest { right: 16px; top: 318px; } }
 
 /* ── v1.3: maps, NPC dialogue, quest log ── */
 #mapName { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: rgba(255,255,255,.85); border: 3px solid #fff; border-radius: 999px; padding: 4px 16px; font-weight: 800; font-size: 14px; color: var(--ink); box-shadow: 0 4px 12px rgba(0,0,0,.08); }
 #mapName small { opacity: .6; margin-left: 6px; font-weight: 700; }
 .qh { display: flex; justify-content: space-between; align-items: center; }
-.qh button { font-size: 11px; padding: 2px 10px; }
 #questText .qt { font-weight: 800; margin: 2px 0; }
 #questText .qo { font-size: 13px; } #questText .qo.ok { color: #3bb273; text-decoration: line-through; opacity: .75; }
 #dialog { position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); width: min(620px, 92vw); z-index: 14; background: rgba(255,250,253,.97); border: 4px solid #fff; border-radius: 22px; padding: 14px 20px; box-shadow: 0 12px 36px rgba(80,50,120,.3); pointer-events: auto; }
