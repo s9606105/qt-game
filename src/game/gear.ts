@@ -63,6 +63,8 @@ const WEAPON_NAMES: Record<ClassId, string[]> = {
   barbarian: ['石斧', '鐵斧', '戰斧', '雙刃巨斧', '熔岩巨斧', '龍骨巨斧', '雷霆戰斧', '泰坦巨斧', '狂神之斧', '終焉巨斧'],
   mage: ['見習法杖', '橡木法杖', '水晶法杖', '星光法杖', '月影法杖', '龍心法杖', '虹彩法杖', '賢者之杖', '時空法杖', '創世之杖'],
   rogue: ['木弩', '獵人弩', '連發弩', '銀羽弩', '疾風弩', '龍翼弩', '流星弩', '天弓弩', '神射弩', '終焉之弩'],
+  summoner: ['見習魔導書', '契約之書', '狐火靈典', '精靈之書', '星界魔典', '龍魂契約書', '萬靈之書', '天狐神典', '冥府魔典', '創世契約書'],
+  healer: ['見習聖杖', '祈禱之杖', '白樺聖杖', '銀鈴聖杖', '月光聖杖', '龍心聖杖', '天使聖杖', '大主教之杖', '神諭聖杖', '創世聖杖'],
 };
 const ARMOR_NAMES: Record<Exclude<Slot, 'weapon'>, string[]> = {
   helm: ['布帽', '皮帽', '鐵盔', '騎士盔', '銀月頭冠', '龍鱗頭盔', '星辰頭冠', '天使光環', '神諭之冠', '創世之冠'],
@@ -107,22 +109,52 @@ let uidN = 0;
 const newUid = (rng: Rng) => `${Date.now().toString(36)}${(uidN++).toString(36)}${Math.floor(rng() * 1e6).toString(36)}`;
 
 /**
+ * Where an item comes from decides its rarity odds (v2.3, Ting's rule): open maps give gear *at that map's level* but
+ * rarely the best colour; dungeons are harder and timed, so they pay out the better colours far more often.
+ *   field   → the three best unlocked tiers at 78 : 19 : 3        (e.g. Lv.80+: 英雄 78 %, 傳說 19 %, 神話 3 %)
+ *   dungeon → the two best unlocked tiers at 55 : 37, plus an 8 % 「越級」 roll one tier above what the item level unlocks
+ *             (秘境 boss drops and every dungeon chest; e.g. a Lv.38 秘境 can drop 傳說 before Lv.50)
+ * `minRarity` still floors the result (field bosses roll ≥ 稀有, as before).
+ */
+export type DropSource = 'field' | 'dungeon';
+export const DROP_TABLES: Record<DropSource, { offset: number; w: number }[]> = {
+  field: [{ offset: -2, w: 78 }, { offset: -1, w: 19 }, { offset: 0, w: 3 }],
+  dungeon: [{ offset: -1, w: 55 }, { offset: 0, w: 37 }, { offset: 1, w: 8 }],
+};
+
+/**
+ * @return rarity index for an item of level L from `source`. Tiers that don't exist (below 普通 / above 神話) fold into
+ * the nearest existing one, so early levels with fewer unlocked tiers still sum to 100 %.
+ * Time: O(1)
+ */
+export function rollRarity(L: number, source: DropSource, minRarity = 0, rng: Rng = Math.random): number {
+  let x = rng() * 100;
+  for (const t of DROP_TABLES[source]) { x -= t.w; if (x <= 0) return tierFor(L, source, t.offset, minRarity); }
+  return tierFor(L, source, 0, minRarity);
+}
+/** One table row → rarity. The floor never exceeds what the source may give (field: what ilvl unlocks; dungeon: +1). */
+function tierFor(L: number, source: DropSource, offset: number, minRarity: number) {
+  const top = maxRarityAt(L), last = RARITIES.length - 1;
+  const cap = Math.min(last, source === 'dungeon' ? top + 1 : top);
+  return Math.max(Math.min(minRarity, cap), Math.min(cap, Math.max(0, top + offset)));
+}
+/** Exact odds per rarity (UI + tests). Time: O(rarities) */
+export function rarityOdds(L: number, source: DropSource, minRarity = 0): number[] {
+  const out = RARITIES.map(() => 0);
+  for (const t of DROP_TABLES[source]) out[tierFor(L, source, t.offset, minRarity)] += t.w / 100;
+  return out;
+}
+
+/**
  * Roll a random item.
  * @param ilvl item level (monster level) @param cls the hero's class (weapons mostly drop for it)
- * @param minRarity floor, e.g. bosses roll ≥ 稀有 (still capped by what ilvl unlocks)
+ * @param minRarity floor, e.g. bosses roll ≥ 稀有 @param source 'field' (open maps) or 'dungeon' (better colours)
  * @return a complete Item
  * Time: O(affixes)
  */
-export function rollItem(ilvl: number, cls: ClassId, minRarity = 0, rng: Rng = Math.random, slot?: Slot, otherCls?: ClassId[]): Item {
+export function rollItem(ilvl: number, cls: ClassId, minRarity = 0, rng: Rng = Math.random, slot?: Slot, otherCls?: ClassId[], source: DropSource = 'field'): Item {
   const L = Math.max(1, Math.min(MAX_ILVL, Math.round(ilvl)));
-  const top = maxRarityAt(L);
-  // Only the three best unlocked tiers drop (v2.0): like Diablo / 天堂M, deeper maps stop dropping junk, so the
-  // newest tier becomes a realistic find instead of a 0.12 % lottery. At Lv.80+: 英雄 80 %, 傳說 16 %, 神話 4 %.
-  const lo = Math.min(Math.max(minRarity, top - 2), top);
-  let rarity = lo;
-  const pool = RARITIES.map((r, i) => (i >= lo && i <= top ? r.weight : 0));
-  let x = rng() * pool.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < pool.length; i++) { x -= pool[i]; if (x <= 0 && pool[i] > 0) { rarity = i; break; } }
+  const rarity = rollRarity(L, source, minRarity, rng);
   const s = slot ?? SLOT_IDS[Math.floor(rng() * SLOT_IDS.length)];
   // 85 % of weapons are for the class you're playing (the rest can be stored for your other classes)
   const wcls = s === 'weapon' ? (rng() < 0.85 || !otherCls?.length ? cls : otherCls[Math.floor(rng() * otherCls.length)]) : undefined;

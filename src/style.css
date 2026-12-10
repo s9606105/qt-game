@@ -110,7 +110,9 @@ h2 { margin: 0; font-size: 30px; color: #fff; text-shadow: 0 3px 0 var(--lav), 0
 
 /* ── ⚔️ 副本 ── */
 #dungeons { width: min(760px, 94vw); z-index: 34; }
-#dgList { display: flex; flex-direction: column; gap: 12px; margin: 6px 0 10px; text-align: left; }
+#dgList { display: flex; flex-direction: column; gap: 12px; margin: 6px 0 10px; text-align: left; max-height: min(62vh, 640px); overflow-y: auto; padding: 4px 6px 4px 2px; overscroll-behavior: contain; }
+.dg.sel { border-color: #ffb3d1; box-shadow: 0 0 0 4px #ffd2e5, 0 8px 22px rgba(80,50,120,.18); }
+.dgOdds { font-weight: 800; }
 .dg { display: flex; gap: 14px; align-items: center; background: #fff; border-radius: 22px; padding: 14px 16px; box-shadow: 0 8px 22px rgba(80,50,120,.12); border: 3px solid var(--pink2); }
 .dg.locked { filter: grayscale(.6); opacity: .8; }
 .dgIcon { font-size: 46px; width: 64px; text-align: center; }
@@ -339,3 +341,7 @@ body.ultBig #hurtFx { animation: ultEdge .6s ease-in-out infinite alternate; }
 .bpCard button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 button.danger { background: linear-gradient(180deg, #ffb3b3, #ff7a8a); box-shadow: 0 4px 0 #d9506a; }
 @media (max-width: 1000px) { .bpGrid { grid-template-columns: 1fr; } }
+
+/* v2.3: NEW badge on the class picker */
+.ccard { position: relative; }
+.cnew { position: absolute; top: 8px; right: 10px; background: #ff6b9d; color: #fff; font-weight: 900; font-size: 11px; padding: 2px 8px; border-radius: 999px; letter-spacing: .5px; }

@@ -58,13 +58,16 @@ async function boot() {
   if (localStore.load()) show('btnCont');
 }
 
+/** v2.3 classes get a NEW badge on the picker so returning players notice them. */
+const NEW_CLASSES = new Set<ClassId>(['summoner', 'healer']);
+
 function buildClassCards() {
   const wrap = $('classCards');
   wrap.innerHTML = Object.values(CLASSES).map(c => {
     const st = skillsOf(c.id).filter(s => s.starter).map(s => `${s.icon}${s.name}`).join('、');
     return `<div class="ccard ${c.id === picked ? 'sel' : ''}" data-id="${c.id}" style="border-left: 10px solid ${c.color}">
       <span class="cn">${c.name}</span><span class="ce">${c.en}</span>
-      <p>${c.desc}</p><div class="sk">初始技能：${st}<br>可掉落技能：4 種</div></div>`;
+      <p>${c.desc}</p><div class="sk">初始技能：${st}${c.passive ? `<br>被動：${c.passive}` : ''}</div>${NEW_CLASSES.has(c.id) ? '<span class="cnew">NEW</span>' : ''}</div>`;
   }).join('');
   wrap.querySelectorAll<HTMLElement>('.ccard').forEach(el => el.onclick = async () => {
     picked = el.dataset.id as ClassId;

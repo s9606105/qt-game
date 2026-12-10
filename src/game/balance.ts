@@ -14,7 +14,7 @@
  *   hits/kill   = monster HP (gear-compensated) ÷ (average class ATK + typical gear ATK) at L
  *   hits to die = (mage HP + gear HP) ÷ (monster ATK − 0.6 × (mage DEF + gear DEF))  — squishiest class, typical gear
  */
-import { CLASSES, MONSTERS, MAX_LEVEL, xpToNext, monsterById, type MonsterDef } from './data';
+import { CLASSES, CORE_CLASSES, MONSTERS, MAX_LEVEL, xpToNext, monsterById, type MonsterDef } from './data';
 import { MAPS, type MapDef } from '../world/maps';
 import { QUESTS } from './quests';
 import { RARITIES, maxRarityAt, expectedGear } from './gear';
@@ -41,7 +41,7 @@ export const LIMITS = {
   tooHigh: 4,                         // a map whose average monster is this many levels above L is not "fitting"
 };
 
-const classes = Object.values(CLASSES);
+const classes = CORE_CLASSES.map(c => CLASSES[c]);   // world stats are anchored to the 4 launch classes (data.ts)
 const avgAtk = (L: number) => classes.reduce((a, c) => a + c.base.atk + c.grow.atk * (L - 1), 0) / classes.length;
 const mage = CLASSES.mage;
 const mageHp = (L: number) => mage.base.hp + mage.grow.hp * (L - 1);

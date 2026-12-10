@@ -94,13 +94,19 @@ export class Monster {
   private flashMats: THREE.MeshToonMaterial[] = [];
   private baseEm: THREE.Color[] = [];
 
-  constructor(public def: MonsterDef, pos: THREE.Vector3, levelBonus = 0) {
+  /** 秘境 bosses cast their 小招 / 大招 more often (timers × this). */
+  ultPace = 1;
+  /** 秘境 berserk (last minute of the clock) has been applied. */
+  enraged = false;
+
+  constructor(public def: MonsterDef, pos: THREE.Vector3, levelBonus = 0, hard?: { hpMul?: number; atkMul?: number; ultPace?: number }) {
     this.level = def.level + levelBonus;
     const k = 1 + levelBonus * 0.18;
     // Equipment compensation (scaling.ts): the training dummy and non-combat data stay untouched.
     const g = def.xp > 0 ? gearScale(this.level) : null;
-    this.maxHp = this.hp = Math.round(def.hp * k * (g?.hp ?? 1));
-    this.atk = Math.round((g ? g.atk(def.atk) : def.atk) * k);
+    this.maxHp = this.hp = Math.round(def.hp * k * (g?.hp ?? 1) * (hard?.hpMul ?? 1));
+    this.atk = Math.round((g ? g.atk(def.atk) : def.atk) * k * (hard?.atkMul ?? 1));
+    if (hard?.ultPace) { this.ultPace = hard.ultPace; this.ultSmallT *= hard.ultPace; this.ultBigT *= hard.ultPace; }
     this.root.position.copy(pos);
     this.home = pos.clone();
     this.root.scale.setScalar(0.01);
@@ -246,10 +252,10 @@ export class Monster {
         // Ultimates take priority over ordinary specials; at most one thing is cast at a time.
         if (dist < 24 && (mark || this.ultBigT <= 0)) {
           if (mark) this.ultMarks.shift();
-          this.ultBigT = low ? 28 : 38;
+          this.ultBigT = (low ? 28 : 38) * this.ultPace;
           this.cast(host, 'big', now);
         } else if (dist < 24 && this.ultSmallT <= 0) {
-          this.ultSmallT = low ? 9 : 13;
+          this.ultSmallT = (low ? 9 : 13) * this.ultPace;
           this.cast(host, 'small', now);
         } else if (this.bossSpecialT <= 0 && dist < 22) { this.bossSpecial(host); this.bossSpecialT = low ? 6 : 9; }
       }
