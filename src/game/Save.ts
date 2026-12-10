@@ -4,7 +4,7 @@
  * Use case: Game.save() snapshots player/world/quests; main.ts reads it for "continue". Older formats are migrated
  *           on load so existing players keep their progress.
  */
-import type { DungeonState } from './dungeon';
+import type { DungeonState, RiftStates } from './dungeon';
 import type { ClassId } from './data';
 import type { MapId } from '../world/maps';
 import type { QuestState } from './QuestLog';
@@ -32,7 +32,9 @@ export interface SaveV5 extends Omit<SaveV4, 'v' | 'shared'> {
   v: 5;
   shared: { potions: number; pets: PetsState; bag: Item[]; stones: number;
     /** v2.1, optional (older v5 saves don't have them): 試煉之塔 daily chests, auto-salvage level (-1 = off). */
-    dungeon?: DungeonState; autoSalvage?: number };
+    dungeon?: DungeonState; autoSalvage?: number;
+    /** v2.3 秘境: per-dungeon daily chests + best time (optional, older saves have none) */
+    rifts?: RiftStates };
 }
 /** v4: v3 + `shared.pets`. */
 export interface SaveV4 extends Omit<SaveV3, 'v' | 'shared'> {
