@@ -128,6 +128,10 @@ await page.click('#btnDungeon'); await sleep(400);
 const txt = await page.textContent('#dgList');
 check(/3 \/ 3/.test(txt) && /試煉之塔/.test(txt), `panel shows 試煉之塔 with today's chests: ${txt.replace(/\s+/g, ' ').slice(0, 80)}`);
 await shot('05-dungeon-panel');
+// v2.3: the gesture cursor opens on the newest 秘境 you can enter; 比 3 cycles (wraps back to 試煉之塔)
+check(await page.$eval('#dgList', l => !l.querySelector('.dg.sel')?.textContent.includes('試煉之塔')), 'cursor starts on the highest unlocked 秘境');
+for (let k = 0; k < 16 && !(await page.$eval('#dgList', l => !!l.querySelector('.dg.sel')?.textContent.includes('試煉之塔'))); k++) { await page.keyboard.press('3'); await sleep(250); }
+check(await page.$eval('#dgList', l => !!l.querySelector('.dg.sel')?.textContent.includes('試煉之塔')), 'key 3 (= 比 3) cycles the cursor back to 試煉之塔');
 await page.keyboard.press('1');
 await page.waitForFunction(() => window.__game.map.id === 'tower' && window.__game.run, null, { timeout: 60000 }).catch(() => {});
 check(await g(() => window.__game.map.id === 'tower' && !!window.__game.run), 'key 1 (= 比 1) teleports straight into 試煉之塔');
@@ -141,7 +145,9 @@ await page.waitForFunction((h) => window.__game.map.id === h.map, here, { timeou
 const back = await g(() => ({ map: window.__game.map.id, x: window.__game.player.pos.x, z: window.__game.player.pos.z, run: window.__game.run }));
 check(back.map === here.map && Math.hypot(back.x - here.x, back.z - here.z) < 1 && back.run === null, `leaving returns to the exact spot (${back.map} ${back.x.toFixed(1)},${back.z.toFixed(1)})`);
 // the exit portal also returns there
-await page.keyboard.press('u'); await sleep(300); await page.keyboard.press('1');
+await page.keyboard.press('u'); await sleep(300);
+for (let k = 0; k < 16 && !(await page.$eval('#dgList', l => !!l.querySelector('.dg.sel')?.textContent.includes('試煉之塔'))); k++) { await page.keyboard.press('3'); await sleep(250); }
+await page.keyboard.press('1');
 await page.waitForFunction(() => window.__game.map.id === 'tower', null, { timeout: 60000 });
 await sleep(1800);
 await g(() => { window.__game.player.pos.set(0, 0, 33.5); });
