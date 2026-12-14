@@ -12,13 +12,14 @@ import { heightAt, normalAt, WATER_LEVEL } from '../world/terrain';
 import { VFX } from './VFX';
 import { Player } from './Player';
 import { Monster, type MonsterHost } from './Monster';
-import { CLASSES, SKILLS, skillsOf, skillById, monsterById, advancesOf, ADVANCE_LEVEL, type ClassId, type SkillDef, type AdvanceDef } from './data';
+import { CLASSES, SKILLS, skillsOf, skillById, monsterById, advancesOf, ADVANCE_LEVEL, type ClassId, type SkillDef, type AdvanceDef, type SummonSpec } from './data';
 import { MAPS, arrivalAt, routeTo, modelsOf, type MapDef, type MapId, type Portal } from '../world/maps';
 import { NPC } from './NPC';
 import { QuestLog, type Change } from './QuestLog';
 import { questById, type QuestDef } from './quests';
 import { localStore, type SaveData, type ClassRecord, type PetsState } from './Save';
 import { Pet, type PetHost } from './Pet';
+import { Summon, MAX_SUMMONS, type SummonHost } from './Summon';
 import { PETS, petById, petForMonster, EGG_CHANCE, PET_XP_SHARE, PET_EVOLVE, type PetDef } from './pets';
 import { loadModel } from '../core/assets';
 import { HUD } from '../ui/HUD';
@@ -26,11 +27,11 @@ import { Controls, SIGN_SLOT } from '../input/Controls';
 import type { Vision } from '../input/Vision';
 import { toon, occluder } from '../render/toon';
 import { AutoQuality, PRESETS } from '../core/quality';
-import { rollItem, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
+import { rollItem, rarityOdds, canWear, score, stonesFrom, enhanceCost, displayName, reqLevel, RARITIES, BAG_SIZE, MAX_PLUS, SLOTS, type Item, type Slot } from './gear';
 import { BOSS_ULTS, ultScale, ultDuration, type Zone, type UltDef } from './bossUlts';
 import type { Tutorial } from './Tutorial';
 import { buildGrid, findPath, cellFor, type NavGrid, type Pt } from './nav';
-import { planDungeon, runsLeft, today, clock, emptyDungeon, DUNGEON_TIME, DUNGEON_MIN_LEVEL, DUNGEON_RUNS_PER_DAY, type DungeonPlan, type DungeonState } from './dungeon';
+import { planDungeon, runsLeft, today, clock, emptyDungeon, DUNGEON_TIME, DUNGEON_MIN_LEVEL, DUNGEON_RUNS_PER_DAY, RIFTS, RIFT_TIME, RIFT_CHESTS_PER_DAY, RIFT_ENRAGE_AT, RIFT_ENRAGE_ATK, riftById, riftMinLevel, planRift, riftChestsLeft, type DungeonPlan, type DungeonState, type RiftStates, type RiftDef } from './dungeon';
 
 interface Projectile { obj: THREE.Object3D; vel: THREE.Vector3; life: number; skill: SkillDef; hit: Set<string>; radius: number; dmgMul: number; color: string; enemy?: boolean; dmg?: number; }
 interface Loot { obj: THREE.Group; kind: 'scroll' | 'potion' | 'egg' | 'gear'; skillId?: string; petId?: string; item?: Item; t: number; }
@@ -73,6 +74,8 @@ export class Game implements MonsterHost, PetHost {
   /** Pet box (shared by every class) and the one pet following the hero. */
   pets: PetsState = { owned: {}, active: null, eggs: [] };
   pet: Pet | null = null;
+  /** 召喚師's active spirits (v2.3). Dismissed on map change, class switch and death. */
+  summons: Summon[] = [];
   private petShield = false;
   private petPick = 0;
   clock = new THREE.Timer();
@@ -87,7 +90,9 @@ export class Game implements MonsterHost, PetHost {
   bossRespawn: Record<string, number> = {};
   /** 試煉之塔: daily chest counter (saved) and the run in progress (not saved — leaving or reloading ends it). */
   dungeon: DungeonState = emptyDungeon();
-  run: { plan: DungeonPlan; wave: number; endsAt: number; startedAt: number; mobs: Monster[]; nextAt: number; done: boolean; clockT: number } | null = null;
+  run: { map: MapId; plan: DungeonPlan; wave: number; endsAt: number; startedAt: number; mobs: Monster[]; nextAt: number; done: boolean; clockT: number } | null = null;
+  /** v2.3 秘境: per-dungeon daily chests + best time */
+  rifts: RiftStates = {};
   /** Where a 副本 quick-teleport came from: leaving the instance (exit portal, time-out, defeat) goes back here. */
   towerReturn: { map: MapId; at: [number, number] } | null = null;
   /**
@@ -176,9 +181,10 @@ export class Game implements MonsterHost, PetHost {
       this.pets = structuredClone(save.shared.pets);
       this.bag = structuredClone(save.shared.bag ?? []); this.stones = save.shared.stones ?? 0;
       this.dungeon = { ...emptyDungeon(), ...(save.shared.dungeon ?? {}) }; this.autoSalvage = save.shared.autoSalvage ?? -1;
+      this.rifts = structuredClone(save.shared.rifts ?? {});
       this.quests.load(save.quests);
       this.bossKills = new Set(save.bossKills ?? []);
-    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; this.bag = []; this.stones = 0; this.dungeon = emptyDungeon(); this.autoSalvage = -1; }
+    } else { localStore.clear(); this.classRecords = {}; this.quests.load(undefined); this.bossKills.clear(); this.pets = { owned: {}, active: null, eggs: [] }; this.bag = []; this.stones = 0; this.dungeon = emptyDungeon(); this.rifts = {}; this.autoSalvage = -1; }
     this.camYaw = Math.PI;
     this.mode = 'play';
     this.hud.show(true);
@@ -204,7 +210,7 @@ export class Game implements MonsterHost, PetHost {
       v: 5, savedAt: Date.now(),
       active: p.cls,
       classes: { ...this.classRecords, [p.cls]: p.toRecord() },
-      shared: { potions: p.potions, pets: structuredClone(this.pets), bag: structuredClone(this.bag), stones: this.stones, dungeon: { ...this.dungeon }, autoSalvage: this.autoSalvage },
+      shared: { potions: p.potions, pets: structuredClone(this.pets), bag: structuredClone(this.bag), stones: this.stones, dungeon: { ...this.dungeon }, rifts: structuredClone(this.rifts), autoSalvage: this.autoSalvage },
       // an instance can't be resumed (the run isn't saved) → a save made inside it continues in the village
       world: this.map.instance ? { map: 'village', x: MAPS.village.start[0], z: MAPS.village.start[1] } : { map: this.map.id, x: Math.round(p.pos.x * 10) / 10, z: Math.round(p.pos.z * 10) / 10 },
       quests: this.quests.state,
@@ -239,6 +245,8 @@ export class Game implements MonsterHost, PetHost {
     next.potions = old.potions;
     next.root.position.copy(old.pos); next.yaw = old.yaw; next.root.rotation.y = old.yaw;
     this.world.scene.remove(old.root);
+    this.dismissSummons();
+    old.dispose();
     old.anim.mixer.stopAllAction();
     old.root.traverse((o: any) => { if (o.isSkinnedMesh) o.skeleton?.dispose(); else if (o.isMesh && o.geometry?.type === 'RingGeometry') { o.geometry.dispose(); o.material.dispose(); } });
     this.world.scene.add(next.root);
@@ -273,8 +281,9 @@ export class Game implements MonsterHost, PetHost {
     for (const pr of this.projectiles) this.vfx.remove(pr.obj);
     this.projectiles = [];
     this.later = []; this.buffer = null; this.knockV.set(0, 0, 0);
+    this.dismissSummons();
     this.hud.ultClear(); this.ultDebug = null;
-    if (this.run && id !== 'tower') { if (!this.run.done) this.hud.toast('離開了試煉之塔，這次挑戰結束'); this.run = null; }
+    if (this.run && id !== this.run.map) { if (!this.run.done) this.hud.toast(`離開了${this.runName}，這次挑戰結束`); this.run = null; }
     for (const n of this.npcs) n.dispose(this.world.scene);
     this.npcs = []; this.closeDialog(); this.dismissed.clear();
     if (this.world.def !== def) this.world.load(def);
@@ -391,6 +400,7 @@ export class Game implements MonsterHost, PetHost {
       this.updateNpcs(dt, it);
       this.updatePlayer(dt, it);
       this.updatePet(dt);
+      this.updateSummons(dt);
       this.checkPortals(dt);
     }
     this.tutorial?.update(it);
@@ -619,7 +629,7 @@ export class Game implements MonsterHost, PetHost {
           this.vfx.ring(c, color, s.radius!, 0.5);
           this.vfx.burst(c.clone().setY(c.y + 0.6), color, 40, s.radius! * 2, 0.6, 0.6, -2, 1);
           this.hitArea(c, s.radius!, mul, s, { knock: 1 });
-          if (s.heal) this.heal(p.maxHp * s.heal);
+          if (s.heal) this.heal(p.maxHp * s.heal * p.healMul);
         } });
         break;
       }
@@ -685,15 +695,16 @@ export class Game implements MonsterHost, PetHost {
       }
       case 'buff': {
         p.buffs = p.buffs.filter(b => b.id !== s.id);
-        p.buffs.push({ id: s.id, icon: s.icon, until: this.now + (s.duration ?? 8), ...s.buff });
-        if (s.heal) this.heal(p.maxHp * s.heal);
+        // a pure shield (光之護盾) shows only the 🔰 shield icon, not an empty buff next to it
+        if (s.buff) p.buffs.push({ id: s.id, icon: s.icon, until: this.now + (s.duration ?? 8), ...s.buff });
+        if (s.heal) this.heal(p.maxHp * s.heal * p.healMul);
         this.vfx.pillar(pos, color, 6, 0.9, 1.4);
         this.vfx.burst(pos.clone().setY(pos.y + 1), color, 50, 5, 0.7, 1, 1, 2);
         if (s.dmg && s.radius) { this.vfx.ring(pos, color, s.radius, 0.5); this.hitArea(pos, s.radius, mul, s, { knock: 2 }); }
         break;
       }
       case 'heal': {
-        this.heal(p.maxHp * (s.heal ?? 0.3));
+        this.heal(p.maxHp * (s.heal ?? 0.3) * p.healMul);
         this.vfx.pillar(pos, color, 7, 1.2, 1.6);
         this.vfx.burst(pos.clone().setY(pos.y + 1), color, 70, 3, 0.8, 1.4, 2, 3);
         break;
@@ -731,7 +742,7 @@ export class Game implements MonsterHost, PetHost {
           cur = this.nearestTarget(cur.pos, 9, visited);
         }
         if (!hits.length) { this.vfx.burst(pos.clone().setY(pos.y + 1.4), color, 20, 4); break; }
-        if (s.cls === 'rogue') {
+        if (s.cls === 'rogue' || s.id === 's_reap') {
           // shadow strike: blink between targets, ending at the last one
           hits.forEach((m, i) => this.later.push({ at: this.now + i * 0.12, fn: () => {
             this.vfx.slash(m.pos.clone(), Math.random() * 6, color, 2.4, 0.5);
@@ -757,7 +768,146 @@ export class Game implements MonsterHost, PetHost {
         });
         break;
       }
+      case 'summon': {
+        // big summons land with a shockwave (星界泰坦 / 遠古巨神 / 天狐)
+        if (s.dmg && s.radius) {
+          this.vfx.ring(pos, color, s.radius, 0.7);
+          this.vfx.burst(pos.clone().setY(pos.y + 0.5), color, 80, s.radius * 1.4, 0.9, 1, -6, 4);
+          this.hitArea(pos, s.radius, mul, s, { knock: 2 });
+          this.shake(0.45);
+        }
+        break;
+      }
+      case 'command': {
+        if (s.command === 'sacrifice') {
+          const n = this.summons.length;
+          if (!n) { this.hud.toast('身邊沒有召喚物可以獻祭'); break; }
+          for (const [i, sp] of this.summons.entries()) {
+            const at = sp.pos.clone();
+            this.later.push({ at: this.now + i * 0.08, fn: () => {
+              this.vfx.ring(at, color, s.radius!, 0.5);
+              this.vfx.burst(at.clone().setY(at.y + 0.6), color, 40, s.radius! * 1.6, 0.7, 0.6, -4, 2);
+              this.hitArea(at, s.radius!, mul * Math.max(1, sp.spec.scale ?? 0.7), s, { knock: 1.5 });
+            } });
+          }
+          this.heal(p.maxHp * (s.heal ?? 0) * n * p.healMul);
+          this.dismissSummons(true);
+          this.shake(0.3);
+        } else if (s.command === 'frenzy') {
+          if (!this.summons.length && s.summon) this.summonSpirits(s.summon);
+          for (const sp of this.summons) { sp.bonus += s.empower?.atk ?? 0; sp.until += s.empower?.life ?? 0; this.vfx.burst(sp.pos.clone().setY(sp.pos.y + 1), color, 20, 3, 0.6, 0.6, 2, 1); }
+          this.vfx.ring(pos, color, 6, 0.6);
+          this.hud.toast(`📯 召喚物攻擊 +${Math.round((s.empower?.atk ?? 0) * 100)}%・多留 ${s.empower?.life ?? 0} 秒`);
+        }
+        break;
+      }
     }
+    // ── shared add-ons (v2.3): any kind can also summon, heal, shield, heal over time, buff or cheat death ──
+    if (s.summon && s.kind !== 'command') this.summonSpirits(s.summon);
+    if (s.heal && (s.kind === 'rain' || s.kind === 'meteor' || s.kind === 'projectile' || s.kind === 'chain' || s.kind === 'summon' || s.kind === 'leap')) this.heal(p.maxHp * s.heal * p.healMul);
+    if (s.buff && s.kind !== 'buff') {
+      p.buffs = p.buffs.filter(b => b.id !== s.id);
+      p.buffs.push({ id: s.id, icon: s.icon, until: this.now + (s.duration ?? 8), ...s.buff });
+    }
+    if (s.shield) this.addShield(p.maxHp * s.shield * p.healMul, s.duration ?? 10);
+    if (s.hot) {
+      const per = p.maxHp * s.hot.frac * p.healMul / s.hot.ticks;
+      for (let i = 1; i <= s.hot.ticks; i++) this.later.push({ at: this.now + i, fn: () => { if (!p.dead) { this.heal(per); this.vfx.burst(p.pos.clone().setY(p.pos.y + 1.2), color, 8, 1.5, 0.5, 0.5, 2, 1); } } });
+    }
+    if (s.savior) { p.saviorUntil = this.now + (s.duration ?? 12); p.saviorFrac = s.savior; this.setBuffIcon('savior', s.icon, p.saviorUntil); }
+    // healer heals reach the pet and the spirits too (there is no party, so "heal allies" means your companions)
+    if (s.cls === 'healer' && (s.kind === 'heal' || s.heal) && this.pet) { this.pet.hp = 1; this.pet.restUntil = 0; }
+  }
+
+  // ───────────────────────── v2.3 召喚師 / 補師 helpers ─────────────────────────
+  /** Show / refresh a stat-less status icon in the buff bar (shield, guardian angel, spirits). */
+  private setBuffIcon(id: string, icon: string, until: number) {
+    const p = this.player;
+    p.buffs = p.buffs.filter(b => b.id !== id);
+    if (until > this.now) p.buffs.push({ id, icon, until });
+  }
+
+  /** Absorb shield: a new cast keeps the larger of the two and refreshes the timer. */
+  private addShield(hp: number, secs: number) {
+    const p = this.player;
+    p.shieldHp = Math.max(p.shieldHp > 0 && this.now < p.shieldUntil ? p.shieldHp : 0, Math.round(hp));
+    p.shieldUntil = this.now + secs;
+    this.setBuffIcon('shield', '🔰', p.shieldUntil);
+    this.vfx.ring(p.pos, '#bfe8ff', 1.6, 0.6);
+  }
+
+  /** Spawn the spirits of a summon skill around the hero (oldest ones leave when over MAX_SUMMONS). Time: O(n) */
+  summonSpirits(specs: SummonSpec[]) {
+    const p = this.player;
+    for (const sp of specs) for (let i = 0; i < sp.n; i++) {
+      if (this.summons.length >= MAX_SUMMONS) this.summons.shift()!.dispose(this.world.scene);
+      const m = new Summon(sp, this.now + sp.life, this.summons.length + i + Math.floor(Math.random() * 5), this.now);
+      m.placeNear(p.pos);
+      this.world.scene.add(m.root);
+      this.summons.push(m);
+      this.vfx.pillar(m.pos, sp.color2, 4, 0.5, 0.8);
+      this.vfx.burst(m.pos.clone().setY(m.pos.y + 0.6), sp.color2, 24, 3, 0.5, 0.6, 1, 2);
+    }
+  }
+
+  /** @param burst true when they leave by 靈魂獻祭 (their explosion is drawn by the skill). */
+  dismissSummons(burst = false) {
+    for (const m of this.summons) { if (!burst && this.mode === 'play') this.vfx.burst(m.pos.clone().setY(m.pos.y + 0.6), m.spec.color2, 12, 2, 0.4, 0.4); m.dispose(this.world.scene); }
+    this.summons = [];
+  }
+
+  /** Spirits fight the hero's locked target, else the closest monster near the hero. Time: O(spirits × monsters) */
+  private updateSummons(dt: number) {
+    const p = this.player;
+    if (!this.summons.length) { if (p.buffs.some(b => b.id === 'summons')) this.setBuffIcon('summons', '', 0); return; }
+    let shared: Monster | null = null;
+    if (this.lock?.alive && this.lock.pos.distanceTo(p.pos) < 20) shared = this.lock;
+    for (let i = this.summons.length - 1; i >= 0; i--) {
+      const sp = this.summons[i];
+      if (this.now >= sp.until) { this.vfx.burst(sp.pos.clone().setY(sp.pos.y + 0.6), sp.spec.color2, 14, 2, 0.4, 0.5, 1, 1); sp.dispose(this.world.scene); this.summons.splice(i, 1); continue; }
+      let target = shared;
+      if (!target) {
+        let best = 16;
+        for (const m of this.monsters) {
+          if (!m.alive || !m.root.parent || m.def.id === 'dummy') continue;
+          const d = m.pos.distanceTo(p.pos);
+          if (d < best) { best = d; target = m; }
+        }
+      }
+      sp.update(dt, this.now, p.pos, p.dead ? null : target, this);
+    }
+    const last = Math.max(0, ...this.summons.map(m => m.until));
+    this.setBuffIcon('summons', `👻×${this.summons.length}・`, last);
+  }
+
+  /** Damage reduction from guardian spirits (the strongest one counts). */
+  private summonGuard() { return this.summons.reduce((a, m) => Math.max(a, m.spec.guard ?? 0), 0); }
+
+  // SummonHost
+  summonHit(target: Monster, mul: number, splash: number, at: THREE.Vector3, color: string, slow?: number) {
+    const s = this.summonSkill(color, slow);
+    const k = mul * this.player.summonMul;
+    if (splash > 0) {
+      at.y = heightAt(at.x, at.z);
+      this.vfx.ring(at, color, splash, 0.4);
+      this.vfx.burst(at.clone().setY(at.y + 0.4), color, 22, splash * 1.4, 0.5, 0.5, -4, 2);
+      this.hitArea(at, splash, k, s, { knock: 0.6 });
+    } else if (target.alive) {
+      this.damageMonster(target, k, s);
+      if (slow) target.slowUntil = Math.max(target.slowUntil, this.now + slow);
+    }
+  }
+  summonBolt(from: THREE.Vector3, target: Monster, mul: number, color: string) {
+    const dir = new THREE.Vector3(target.pos.x - from.x, target.pos.y + target.height * 0.45 - from.y, target.pos.z - from.z).normalize();
+    this.spawnProjectile(from, dir, { ...this.summonSkill(color), speed: 26, range: 16, radius: 0.8 }, mul * this.player.summonMul);
+  }
+  private summonSkills = new Map<string, SkillDef>();
+  /** A tiny synthetic skill so spirit hits reuse hitArea / damageMonster / projectiles. */
+  private summonSkill(color: string, slow?: number): SkillDef {
+    const key = `${color}|${slow ?? 0}`;
+    let s = this.summonSkills.get(key);
+    if (!s) { s = { id: 'summon_hit', cls: 'summoner', name: '召喚物', icon: '👻', desc: '', kind: 'projectile', mp: 0, cd: 0, color, anim: '', tier: 0, ...(slow ? { slow } : {}) }; this.summonSkills.set(key, s); }
+    return s;
   }
 
   private spawnProjectile(from: THREE.Vector3, dir: THREE.Vector3, s: SkillDef, mul: number) {
@@ -835,8 +985,9 @@ export class Game implements MonsterHost, PetHost {
     // golems' armor shows up in the number the player sees, so "this one is tanky" reads instantly
     const dmg = Math.max(1, Math.round(p.atk(this.now) * mul * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1) * (1 - m.armorNow(this.now))));
     const killed = m.damage(dmg, this.now);
-    // berserker lifesteal: silent (no float text per hit, or the screen fills with green numbers)
-    if (p.lifesteal && !p.dead) p.hp = Math.min(p.maxHp, p.hp + dmg * p.lifesteal);
+    // berserker lifesteal / 補師 atonement (skill `leech`): silent (no float text per hit, or the screen fills with green numbers)
+    const steal = p.lifesteal + (s.leech ?? 0) * p.healMul;
+    if (steal && !p.dead) p.hp = Math.min(p.maxHp, p.hp + dmg * steal);
     this.hud.floatText(m.pos.clone().setY(m.pos.y + m.height + 0.3), this.camera, crit ? `${dmg}!` : `${dmg}`, crit ? 'crit' : '');
     this.vfx.burst(m.pos.clone().setY(m.pos.y + m.height * 0.5), crit ? '#ffe066' : '#ffffff', crit ? 16 : 8, 4, 0.45, 0.35);
     if (crit) this.shake(0.12);
@@ -882,13 +1033,18 @@ export class Game implements MonsterHost, PetHost {
   /** UI refresh hook (backpack panel re-renders after any change). */
   onGearChange: (() => void) | null = null;
 
-  /** Equipment drop on kill: ~7 % normal, 12 % for +1 elites, bosses 2 items ≥ 稀有 (if the item level unlocks it). */
+  /**
+   * Equipment drop on kill. Item level = the monster's level, so a map always drops gear of its own level.
+   * Open maps: ~7 % normal, 12 % for +1 elites, bosses 2 items ≥ 稀有, all on the 'field' rarity table (best colour rare).
+   * Dungeons (tower + 秘境): 12 % from every monster, bosses 2 (秘境: 3), all on the 'dungeon' table (better colours).
+   */
   private dropGear(m: Monster) {
     const p = this.player;
     const others = (Object.keys(CLASSES) as ClassId[]).filter(c => c !== p.cls);
-    const n = m.def.boss ? 2 : Math.random() < (m.level > m.def.level ? 0.12 : 0.07) ? 1 : 0;
+    const inside = !!this.map.instance;
+    const n = m.def.boss ? (this.run?.plan.rift ? 3 : 2) : Math.random() < (inside || m.level > m.def.level ? 0.12 : 0.07) ? 1 : 0;
     for (let i = 0; i < n; i++) {
-      const it = rollItem(m.level, p.cls, m.def.boss ? 2 : 0, Math.random, undefined, others);
+      const it = rollItem(m.level, p.cls, m.def.boss ? 2 : 0, Math.random, undefined, others, inside ? 'dungeon' : 'field');
       this.dropLoot(m.pos.clone().add(new THREE.Vector3(Math.cos(i * 2.4) * 1.4, 0, Math.sin(i * 2.4) * 1.4)), 'gear', undefined, undefined, it);
     }
   }
@@ -1154,7 +1310,23 @@ export class Game implements MonsterHost, PetHost {
       this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#9fe8ff', 30, 4, 0.6, 0.5);
       return;
     }
-    const dmg = Math.max(1, Math.round((ult ? raw : raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (1 - this.petGuard()) * (ult ? 1 : 0.9 + Math.random() * 0.2)));
+    let dmg = Math.max(1, Math.round((ult ? raw : raw - p.defense() * 0.6) * (1 - Math.min(0.7, p.buffSum('def', this.now))) * (1 - this.petGuard()) * (1 - this.summonGuard()) * (ult ? 1 : 0.9 + Math.random() * 0.2)));
+    // 補師 shield soaks first (boss 大招 too — that's what makes it worth casting before the red zone lands)
+    if (p.shieldHp > 0 && this.now < p.shieldUntil) {
+      const soak = Math.min(p.shieldHp, dmg);
+      p.shieldHp -= soak; dmg -= soak;
+      if (p.shieldHp <= 0) { p.shieldHp = 0; this.setBuffIcon('shield', '', 0); this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#bfe8ff', 24, 3, 0.5, 0.5); }
+      if (!dmg) { this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, `🔰${soak}`, 'miss'); return; }
+    }
+    // guardian angel: a lethal hit leaves you standing once
+    if (dmg >= p.hp && this.now < p.saviorUntil) {
+      p.saviorUntil = 0; this.setBuffIcon('savior', '', 0);
+      p.hp = Math.max(1, Math.round(p.maxHp * p.saviorFrac));
+      p.invulnUntil = this.now + 1.5;
+      this.vfx.pillar(p.pos, '#ffffff', 10, 1.6, 1.4);
+      this.hud.banner('🕯️ 聖光救贖', `致命傷害被擋下，生命回到 ${Math.round(p.saviorFrac * 100)}%`);
+      return;
+    }
     p.hp -= dmg;
     this.hud.floatText(p.pos.clone().setY(p.pos.y + 2.2), this.camera, `-${dmg}`, 'hurt');
     this.vfx.burst(p.pos.clone().setY(p.pos.y + 1), '#ff5577', 14, 4, 0.5, 0.4);
@@ -1162,6 +1334,8 @@ export class Game implements MonsterHost, PetHost {
     this.shake(0.2);
     if (p.hp <= 0) {
       p.hp = 0; p.dead = true;
+      p.shieldHp = 0;
+      this.dismissSummons();
       p.anim.once(p.def.death, 1, true);
       this.respawnAt = this.now + 5;
       this.hud.banner('倒下了…', '5 秒後在這張地圖的入口復活（不會失去任何進度）');
@@ -1171,7 +1345,7 @@ export class Game implements MonsterHost, PetHost {
   private respawn() {
     const p = this.player;
     this.nav = null;
-    if (this.run && !this.run.done) { this.run = null; p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp; p.anim.unlock(); p.anim.loop(p.def.idle, 0.01); this.hud.death(false); this.hud.banner('試煉失敗…', '準備好再從 ⚔️ 副本 挑戰！'); this.leaveDungeon(); return; }
+    if (this.run && !this.run.done) { const name = this.runName; this.run = null; p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp; p.anim.unlock(); p.anim.loop(p.def.idle, 0.01); this.hud.death(false); this.hud.banner(`${name} 挑戰失敗…`, '準備好再從 ⚔️ 副本 挑戰！'); this.leaveDungeon(); return; }
     p.dead = false; p.hp = p.maxHp; p.mp = p.maxMp;
     p.anim.unlock(); p.anim.loop(p.def.idle, 0.01);
     p.pos.set(this.arrival[0], heightAt(this.arrival[0], this.arrival[1]), this.arrival[1]);
@@ -1426,73 +1600,99 @@ export class Game implements MonsterHost, PetHost {
     });
   }
 
-  /** Enter the tower with a fresh plan for the current level. Time: O(plan) + map load */
-  async startDungeon(quick = false) {
-    const plan = planDungeon(this.player.level), p = this.player.pos;
+  /** Name of the running dungeon (banner / toast text). */
+  get runName() { return this.run?.plan.rift?.name ?? '試煉之塔'; }
+
+  /**
+   * Enter a dungeon: the level-matched tower (no `rift`) or a fixed-level 秘境.
+   * @param quick teleported from the ⚔️ 副本 panel (leaving returns here) Time: O(plan) + map load
+   */
+  async startDungeon(quick = false, rift?: RiftDef) {
+    const plan = rift ? planRift(rift) : planDungeon(this.player.level), p = this.player.pos;
+    const map: MapId = rift ? rift.id : 'tower', time = rift ? RIFT_TIME : DUNGEON_TIME;
     // Quick-teleport returns you where you stood; entering from 諾娃 returns to the village start (not into her dialog).
     if (!this.map.instance) this.towerReturn = quick ? { map: this.map.id, at: [p.x, p.z] } : null;
     this.nav = null;
     this.save();
-    await this.enterMap('tower', MAPS.tower.start);
-    this.run = { plan, wave: -1, endsAt: this.now + DUNGEON_TIME + 3, startedAt: this.now + 3, mobs: [], nextAt: this.now + 3, done: false, clockT: 0 };
+    await this.enterMap(map, MAPS[map].start);
+    this.run = { map, plan, wave: -1, endsAt: this.now + time + 3, startedAt: this.now + 3, mobs: [], nextAt: this.now + 3, done: false, clockT: 0 };
     this.player.hp = this.player.maxHp; this.player.mp = this.player.maxMp;
-    this.hud.banner('⚔️ 試煉開始！', `${plan.source.name}的怪物 ×4 波 → ${monsterById(plan.boss.id).name}・限時 ${clock(DUNGEON_TIME)}`);
+    if (rift) this.hud.banner(`${rift.icon} ${rift.name}`, `${plan.waves.length} 波 → 強化版 ${monsterById(plan.boss.id).name} Lv.${rift.level}・限時 ${clock(time)}・最後 1 分鐘 Boss 會狂暴`);
+    else this.hud.banner('⚔️ 試煉開始！', `${plan.source.name}的怪物 ×4 波 → ${monsterById(plan.boss.id).name}・限時 ${clock(time)}`);
   }
 
-  /** Waves → boss → chest. Runs every frame while in the tower. Time: O(wave size) */
+  /** Waves → boss → chest. Runs every frame inside a dungeon. Time: O(wave size) */
   private dungeonTick() {
     const r = this.run;
-    if (!r || this.map.id !== 'tower') return;
-    const p = this.player;
+    if (!r || this.map.id !== r.map) return;
+    const p = this.player, rift = r.plan.rift;
     if (this.now > r.clockT) {
       r.clockT = this.now + 0.5;
       const total = r.plan.waves.length + 1, shown = Math.max(1, Math.min(total, r.wave + 1));
-      this.hud.setMapName('試煉之塔', r.done ? '通關！' : `第 ${shown}/${total} 波${shown === total ? '（Boss）' : ''}・剩 ${clock(r.endsAt - this.now)}`);
+      this.hud.setMapName(this.runName, r.done ? '通關！' : `第 ${shown}/${total} 波${shown === total ? '（Boss）' : ''}・剩 ${clock(r.endsAt - this.now)}`);
     }
     if (r.done || p.dead) return;
     if (this.now > r.endsAt) {
       this.run = null;
-      this.hud.banner('⏰ 時間到…', '試煉失敗，送你回去');
+      this.hud.banner('⏰ 時間到…', `${rift?.name ?? '試煉'}失敗，送你回去`);
       this.leaveDungeon();
       return;
+    }
+    // 秘境 berserk: the last minute turns the boss's hits up
+    if (rift && r.endsAt - this.now < RIFT_ENRAGE_AT) for (const m of r.mobs) if (m.def.boss && m.alive && !m.enraged) {
+      m.enraged = true; m.atk = Math.round(m.atk * RIFT_ENRAGE_ATK);
+      this.vfx.pillar(m.pos, '#ff3a3a', 12, 1.6, 1.2);
+      this.hud.banner(`😡 ${m.def.name} 狂暴了！`, `剩不到 1 分鐘：攻擊 ×${RIFT_ENRAGE_ATK}，快打倒它！`);
     }
     r.mobs = r.mobs.filter(m => m.alive && !m.removed);
     if (r.mobs.length || this.now < r.nextAt) return;
     if (r.wave >= r.plan.waves.length) { this.finishDungeon(); return; }   // the boss is down
     r.wave++;
-    const spawn = (id: string, bonus: number, a: number, d: number) => this.spawnMonster(id, new THREE.Vector3(p.pos.x + Math.cos(a) * d, 0, p.pos.z + Math.sin(a) * d), bonus).then(m => { r.mobs.push(m); return m; });
+    const spawn = (id: string, bonus: number, a: number, d: number, hard?: RiftDef) => this.spawnMonster(id, new THREE.Vector3(p.pos.x + Math.cos(a) * d, 0, p.pos.z + Math.sin(a) * d), bonus, hard).then(m => { r.mobs.push(m); return m; });
     if (r.wave < r.plan.waves.length) {
       const wave = r.plan.waves[r.wave];
       wave.forEach((e, i) => spawn(e.id, e.bonus, (i / wave.length) * Math.PI * 2 + Math.random() * 0.5, 7 + Math.random() * 3));
       this.hud.banner(`第 ${r.wave + 1} 波`, `${wave.length} 隻怪物`);
     } else {
       const b = r.plan.boss;
-      spawn(b.id, b.bonus, Math.atan2(-p.pos.z, -p.pos.x), Math.min(14, Math.hypot(p.pos.x, p.pos.z) + 2));
-      this.hud.banner(`👑 ${monsterById(b.id).name}`, '小招 60%、大招 90%：看警告欄怎麼躲！');
+      spawn(b.id, b.bonus, Math.atan2(-p.pos.z, -p.pos.x), Math.min(14, Math.hypot(p.pos.x, p.pos.z) + 2), rift);
+      this.hud.banner(`👑 ${rift ? '強化版 ' : ''}${monsterById(b.id).name}`, rift ? `血量 ×${rift.hpMul}、攻擊 ×${rift.atkMul}、大小招更頻繁：看警告欄怎麼躲！` : '小招 60%、大招 90%：看警告欄怎麼躲！');
     }
     // r.mobs is filled asynchronously; hold the wave check until the models have loaded
     r.nextAt = this.now + 2.5;
   }
 
+  /** Daily chest / best-time record of the running dungeon (the tower's, or this 秘境's own). */
+  private runState(rift?: RiftDef): DungeonState {
+    if (!rift) return this.dungeon;
+    return (this.rifts[rift.id] ??= emptyDungeon());
+  }
+
   private finishDungeon() {
-    const r = this.run!, p = this.player, rw = r.plan.reward;
+    const r = this.run!, p = this.player, rw = r.plan.reward, rift = r.plan.rift;
     r.done = true;
+    const st = this.runState(rift), perDay = rift ? RIFT_CHESTS_PER_DAY : DUNGEON_RUNS_PER_DAY;
     const secs = Math.round(this.now - r.startedAt);
-    const record = this.dungeon.best == null || secs < this.dungeon.best;
-    if (record) this.dungeon.best = secs;
+    const record = st.best == null || secs < st.best;
+    if (record) st.best = secs;
     const day = today();
-    if (this.dungeon.day !== day) { this.dungeon.day = day; this.dungeon.runs = 0; }
-    if (this.dungeon.runs < DUNGEON_RUNS_PER_DAY) {
-      this.dungeon.runs++;
+    if (st.day !== day) { st.day = day; st.runs = 0; }
+    const title = `🏆 ${rift ? `${rift.name} 通關` : '試煉通關'}！${clock(secs)}${record ? '（新紀錄）' : ''}`;
+    if (st.runs < perDay) {
+      st.runs++;
       const others = (Object.keys(CLASSES) as ClassId[]).filter(c => c !== p.cls);
+      const got: number[] = [];
       for (let i = 0; i < rw.gear; i++) {
         const a = (i / rw.gear) * Math.PI * 2;
-        this.dropLoot(p.pos.clone().add(new THREE.Vector3(Math.cos(a) * 2.2, 0, Math.sin(a) * 2.2)), 'gear', undefined, undefined, rollItem(rw.ilvl, p.cls, rw.minRarity, Math.random, undefined, others));
+        const it = rollItem(rw.ilvl, p.cls, rw.minRarity, Math.random, undefined, others, 'dungeon');
+        got.push(it.rarity);
+        this.dropLoot(p.pos.clone().add(new THREE.Vector3(Math.cos(a) * 2.2, 0, Math.sin(a) * 2.2)), 'gear', undefined, undefined, it);
       }
       this.stones += rw.stones; p.potions += rw.potions;
       this.gainXp(rw.xp);
-      this.hud.banner(`🏆 試煉通關！${clock(secs)}${record ? '（新紀錄）' : ''}`, `寶箱：裝備 ×${rw.gear}、💎${rw.stones}、藥水 ×${rw.potions}、EXP ${rw.xp}・今天還剩 ${runsLeft(this.dungeon)} 次`);
-    } else this.hud.banner(`🏆 試煉通關！${clock(secs)}${record ? '（新紀錄）' : ''}`, '今天的寶箱已經開完了，明天再來！');
+      const best = Math.max(...got);
+      this.hud.banner(title, `寶箱：裝備 ×${rw.gear}（最好：<span style="color:${RARITIES[best].color}">${RARITIES[best].name}</span>）、💎${rw.stones}、藥水 ×${rw.potions}、EXP ${rw.xp}・今天還剩 ${perDay - st.runs} 次`);
+    } else this.hud.banner(title, '今天這裡的寶箱已經開完了，明天再來！');
     this.vfx.pillar(p.pos, '#ffe27a', 16, 2);
     this.save();
     this.onGearChange?.();
@@ -1502,39 +1702,59 @@ export class Game implements MonsterHost, PetHost {
   async leaveDungeon() {
     const r = this.towerReturn ?? { map: 'village' as MapId, at: MAPS.village.start };
     this.towerReturn = null;
-    // level protection still holds: the class can't change inside the tower, so the origin map stays open to it
+    // level protection still holds: the class can't change inside a dungeon, so the origin map stays open to it
     await this.enterMap(MAPS[r.map].minLevel <= this.player.level ? r.map : 'village', r.at);
     this.save();
   }
 
+  /** "英雄 55%・傳說 37%・神話 8%" for a card. */
+  private oddsText(ilvl: number, minRarity: number) {
+    return rarityOdds(ilvl, 'dungeon', minRarity).map((o, i) => (o > 0 ? `<span style="color:${RARITIES[i].color}">${RARITIES[i].name}</span> ${Math.round(o * 100)}%` : '')).filter(Boolean).join('・');
+  }
+
   /**
-   * One card per instanced content for the ⚔️ 副本 panel (today: 試煉之塔). Kept as a list so a new dungeon is one entry.
-   * @return cards with the live gate state (level, chests left, best time, today's line-up)
+   * One card per dungeon for the ⚔️ 副本 panel: the level-matched tower first, then every 秘境 by level.
+   * @return cards with the live gate state (level, chests left, best time, line-up, reward odds)
    */
   dungeonCards() {
     const p = this.player, plan = planDungeon(Math.max(p.level, DUNGEON_MIN_LEVEL));
-    return [{
-      id: 'tower', icon: '🗼', name: '試煉之塔', desc: `配合你的等級：4 波怪物 → Boss（小招、大招都會用），限時 ${clock(DUNGEON_TIME)}`,
+    const tower = {
+      id: 'tower', icon: '🗼', name: '試煉之塔', tag: '配合等級', desc: `配合你的等級：4 波怪物 → Boss（小招、大招都會用），限時 ${clock(DUNGEON_TIME)}`,
       minLevel: DUNGEON_MIN_LEVEL, level: p.level, inside: this.map.id === 'tower',
       chests: runsLeft(this.dungeon), chestsMax: DUNGEON_RUNS_PER_DAY,
       best: this.dungeon.best != null ? clock(this.dungeon.best) : null,
       lineup: `${plan.source.name} 的怪物＋${monsterById(plan.boss.id).name}`,
-      reward: `裝備 ×${plan.reward.gear}（${RARITIES[plan.reward.minRarity].name}以上）・💎${plan.reward.stones}・藥水 ×${plan.reward.potions}・EXP ${plan.reward.xp}`,
-    }];
+      reward: `裝備 ×${plan.reward.gear}（${this.oddsText(plan.reward.ilvl, plan.reward.minRarity)}）・💎${plan.reward.stones}・藥水 ×${plan.reward.potions}・EXP ${plan.reward.xp}`,
+    };
+    const rifts = RIFTS.map(r => {
+      const st = this.rifts[r.id], rp = planRift(r, () => 0.5);
+      return {
+        id: r.id, icon: r.icon, name: r.name, tag: `秘境 Lv.${r.level}・限時 ${clock(RIFT_TIME)}`,
+        desc: `${r.desc} 強化版 ${monsterById(r.boss).name}：血量 ×${r.hpMul}、攻擊 ×${r.atkMul}、大小招更頻繁，最後 1 分鐘狂暴。`,
+        minLevel: riftMinLevel(r), level: p.level, inside: this.map.id === r.id,
+        chests: riftChestsLeft(st), chestsMax: RIFT_CHESTS_PER_DAY,
+        best: st?.best != null ? clock(st.best) : null,
+        lineup: `${rp.source.name} 的怪物 ×${rp.waves.length} 波＋${monsterById(r.boss).name}`,
+        reward: `Boss 必掉 3 件＋寶箱 ${rp.reward.gear} 件，物品等級 ${r.level}（${this.oddsText(r.level, rp.reward.minRarity)}）・💎${rp.reward.stones}・EXP ${rp.reward.xp}`,
+      };
+    });
+    return [tower, ...rifts];
   }
 
   /**
-   * ⚔️ 副本 panel → teleport straight into the dungeon from anywhere. Same gates as 諾娃: Lv.10, tutorial done.
-   * @return null on success, otherwise the reason shown in the panel
+   * ⚔️ 副本 panel → teleport straight into a dungeon from anywhere. Same gates as 諾娃: level, tutorial done.
+   * @param id 'tower' or a 秘境 id @return null on success, otherwise the reason shown in the panel
    */
   async quickDungeon(id: string): Promise<string | null> {
-    if (id !== 'tower') return '沒有這個副本';
+    const rift = riftById(id);
+    if (id !== 'tower' && !rift) return '沒有這個副本';
     if (this.mode !== 'play' || this.traveling) return '現在不能傳送';
     if (this.tutorial && !this.tutorial.done) return '先完成或跳過訓練場教學，再挑戰副本吧！';
     if (this.player.dead) return '倒下時不能傳送';
-    if (this.player.level < DUNGEON_MIN_LEVEL) return `需要 Lv.${DUNGEON_MIN_LEVEL}（目前 Lv.${this.player.level}）`;
-    if (this.map.id === 'tower') return '你已經在試煉之塔裡了';
-    await this.startDungeon(true);
+    const need = rift ? riftMinLevel(rift) : DUNGEON_MIN_LEVEL;
+    if (this.player.level < need) return `需要 Lv.${need}（目前 Lv.${this.player.level}）`;
+    if (this.map.instance) return `你已經在${MAPS[this.map.id].name}裡了，先離開再進去別的副本`;
+    await this.startDungeon(true, rift);
     return null;
   }
 
@@ -1897,8 +2117,8 @@ export class Game implements MonsterHost, PetHost {
     }
   }
 
-  async spawnMonster(id: string, pos: THREE.Vector3, bonus: number) {
-    const m = new Monster(monsterById(id), pos, bonus);
+  async spawnMonster(id: string, pos: THREE.Vector3, bonus: number, hard?: { hpMul?: number; atkMul?: number; ultPace?: number }) {
+    const m = new Monster(monsterById(id), pos, bonus, hard);
     this.monsters.push(m);   // reserve slot synchronously so the spawner doesn't over-spawn while loading
     const mapAt = this.map;
     await m.build();

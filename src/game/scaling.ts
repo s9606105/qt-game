@@ -8,10 +8,10 @@
  *          feels the difference, which is the point of the system.
  * Use case: Monster constructor; balance.ts uses the same numbers so docs/balance.md matches the game.
  */
-import { CLASSES } from './data';
+import { CLASSES, CORE_CLASSES } from './data';
 import { expectedGear } from './gear';
 
-const cls = Object.values(CLASSES);
+const cls = CORE_CLASSES.map(c => CLASSES[c]);   // anchored to the 4 launch classes, so new classes don't re-tune the world
 const avg = (f: (c: typeof cls[0]) => number) => cls.reduce((a, c) => a + f(c), 0) / cls.length;
 export const heroAtk = (L: number) => avg(c => c.base.atk + c.grow.atk * (L - 1));
 export const heroHp = (L: number) => avg(c => c.base.hp + c.grow.hp * (L - 1));

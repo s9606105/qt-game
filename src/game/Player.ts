@@ -14,6 +14,43 @@ export const ALL_WEAPONS = ['1H_Sword_Offhand', 'Badge_Shield', 'Rectangle_Shiel
 
 import type { ClassRecord } from './Save';
 
+const robeCache = new Map<string, THREE.Texture | null>();
+/**
+ * Re-colour the model texture's blue / purple cloth swatches (KayKit uses one small palette atlas per model).
+ * @return cached CanvasTexture, or null if the image can't be read (then the hero keeps the original look)
+ * Time: O(texture pixels) once per class
+ */
+function robeTexture(key: string, robe: NonNullable<ClassDef['robe']>, root: THREE.Object3D): THREE.Texture | null {
+  if (robeCache.has(key)) return robeCache.get(key)!;
+  let src: THREE.Texture | null = null;
+  root.traverse((o: any) => { if (!src && o.isMesh && o.material?.map) src = o.material.map; });
+  const img = (src as THREE.Texture | null)?.image as CanvasImageSource & { width: number; height: number } | undefined;
+  let out: THREE.Texture | null = null;
+  try {
+    if (src && img?.width && typeof document !== 'undefined') {
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const ctx = c.getContext('2d', { willReadFrequently: true })!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, c.width, c.height), px = d.data, col = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 };
+      for (let i = 0; i < px.length; i += 4) {
+        col.setRGB(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, THREE.SRGBColorSpace).getHSL(hsl, THREE.SRGBColorSpace);
+        // cloth = blue/purple and not grey; skin, hair, leather and metal fall outside this band
+        if (hsl.h < 0.55 || hsl.h > 0.92 || hsl.s < 0.15) continue;
+        col.setHSL(robe.h, robe.s, robe.l0 + (robe.l1 - robe.l0) * Math.min(1, hsl.l / 0.6), THREE.SRGBColorSpace);
+        const [r, g, b] = col.getStyle(THREE.SRGBColorSpace).match(/[\d.]+/g)!.map(Number);
+        px[i] = r; px[i + 1] = g; px[i + 2] = b;
+      }
+      ctx.putImageData(d, 0, 0);
+      const t = new THREE.CanvasTexture(c), s0 = src as THREE.Texture;
+      t.flipY = s0.flipY; t.colorSpace = s0.colorSpace; t.wrapS = s0.wrapS; t.wrapT = s0.wrapT;
+      t.magFilter = s0.magFilter; t.minFilter = s0.minFilter; t.generateMipmaps = s0.generateMipmaps;
+      out = t;
+    }
+  } catch (e) { console.warn('robe recolour skipped', e); out = null; }
+  robeCache.set(key, out);
+  return out;
+}
+
 export interface Buff { id: string; icon: string; until: number; atk?: number; def?: number; speed?: number; }
 
 export class Player {
@@ -65,9 +102,20 @@ export class Player {
 
   async build() {
     const { root, clips } = await instantiate(this.def.model);
-    for (const w of ALL_WEAPONS) {
+    for (const w of [...ALL_WEAPONS, ...(this.def.hide ?? [])]) {
       const o = root.getObjectByName(w);
       if (o && !this.def.weapons.includes(w)) o.visible = false;
+    }
+    // New classes share a KayKit model with an older class: re-colour its cloth so they read differently at a glance.
+    // The clone shares materials with the cached model, so each hero gets material copies (the texture is cached).
+    if (this.def.robe) {
+      const map = robeTexture(this.def.id, this.def.robe, root);
+      root.traverse((o: any) => {
+        if (!o.isMesh || !o.material?.map || !map) return;
+        o.material = o.material.clone();
+        o.material.map = map;
+        this.tinted.push(o.material);
+      });
     }
     this.model = root;
     this.anim = new Animator(root, clips);
@@ -76,6 +124,20 @@ export class Player {
     return this;
   }
 
+  /** Per-hero tinted material copies (freed with the hero). */
+  tinted: THREE.Material[] = [];
+  dispose() { for (const m of this.tinted) m.dispose(); this.tinted = []; }
+
+  // ── v2.3 補師 / 召喚師 combat state ──
+  /** Absorb shield: HP left and when it fades. */
+  shieldHp = 0; shieldUntil = 0;
+  /** Guardian angel: a lethal hit before this time leaves the hero at `saviorFrac` of max HP (once). */
+  saviorUntil = 0; saviorFrac = 0;
+  /** Heal / shield multiplier (大主教). */
+  get healMul() { return 1 + (this.adv?.healMul ?? 0); }
+  /** Summon damage multiplier (靈獸王). */
+  get summonMul() { return 1 + (this.adv?.summonMul ?? 0); }
+
   get pos() { return this.root.position; }
   get adv(): AdvanceDef | undefined { return advanceById(this.advance); }
   /** Class name shown in the HUD: the advanced class once 轉職 is done. */
@@ -83,7 +145,7 @@ export class Player {
   get classColor() { return this.adv?.color ?? this.def.color; }
   private m(k: 'hp' | 'mp' | 'atk' | 'def' | 'speed') { return 1 + (this.adv?.mult[k] ?? 0); }
   get crit() { return 0.12 + (this.adv?.crit ?? 0) + this.gs.crit; }
-  get lifesteal() { return (this.adv?.lifesteal ?? 0) + this.gs.lifesteal; }
+  get lifesteal() { return (this.def.lifesteal ?? 0) + (this.adv?.lifesteal ?? 0) + this.gs.lifesteal; }
   /** Effective cooldown of a skill after the branch's cooldown reduction. */
   cdOf(s: SkillDef) { return s.cd * (1 - Math.min(0.45, (this.adv?.cdr ?? 0) + this.gs.cdr)); }
   /** Skills this hero can ever have: own class, minus other branches' advancement skills. */
@@ -174,6 +236,13 @@ export class Player {
     else prev.forEach(id => this.autoEquip(id));
     // skills stored while playing another class fill any empty fitting slot
     for (const id of Object.keys(this.learned)) if (!this.equipped.includes(id)) this.autoEquip(id);
+    // v2.3 renamed three advancement skills that shared an id with a 第六階 skill (the branch version was unreachable):
+    // seat the branch's real skills for heroes who advanced before the fix.
+    if (this.advance) for (const s of skillsOf(this.cls).filter(x => x.branch === this.advance && !this.learned[x.id])) {
+      this.learned[s.id] = 1;
+      if (weightOf(s) === 'ult') this.equipped[4] = s.id;
+      else { const free = [2, 3, 0, 1].find(i => !this.equipped[i]); this.equipped[free ?? 3] = s.id; }
+    }
     this.kills = d.kills ?? 0;
     this.gear = structuredClone(d.gear ?? {});
     this.gs = gearStats(this.gear);

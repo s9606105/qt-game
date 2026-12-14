@@ -11,7 +11,7 @@
  * so a hand-edited or corrupt file can neither crash the game nor inject markup (the preview only renders
  * names looked up from our tables and numbers).
  */
-import { DUNGEON_RUNS_PER_DAY, DUNGEON_TIME } from './dungeon';
+import { DUNGEON_RUNS_PER_DAY, DUNGEON_TIME, RIFTS, RIFT_CHESTS_PER_DAY, RIFT_TIME, type RiftStates } from './dungeon';
 import { SAVE_VERSION, migrate, type SaveData, type ClassRecord } from './Save';
 import { CLASSES, SKILLS, MAX_LEVEL, ADVANCES, MONSTERS, type ClassId } from './data';
 import { MAPS, type MapId } from '../world/maps';
@@ -133,15 +133,28 @@ export function sanitizeSave(s: SaveData, warn: string[]): SaveData | null {
   return {
     v: SAVE_VERSION, savedAt: int(s.savedAt, 0, 8.64e15, Date.now()), active, classes,
     shared: { potions: int(s.shared?.potions, 0, 999, 3), pets: { owned, active: petActive, eggs }, bag: sanitizeBag(s.shared?.bag, warn), stones: int(s.shared?.stones, 0, 1e6, 0),
-      dungeon: {
-        day: typeof s.shared?.dungeon?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.shared.dungeon.day) ? s.shared.dungeon.day : '',
-        runs: int(s.shared?.dungeon?.runs, 0, DUNGEON_RUNS_PER_DAY, 0),
-        best: s.shared?.dungeon?.best == null ? null : int(s.shared.dungeon.best, 1, DUNGEON_TIME, DUNGEON_TIME),
-      },
+      dungeon: dayState(s.shared?.dungeon, DUNGEON_RUNS_PER_DAY, DUNGEON_TIME),
+      rifts: sanitizeRifts(s.shared?.rifts),
       autoSalvage: int(s.shared?.autoSalvage, -1, 2, -1) },
     world, quests: { active: active_, done, tracked },
     bossKills: (Array.isArray(s.bossKills) ? s.bossKills : []).filter((b): b is string => typeof b === 'string' && BOSS_IDS.has(b)),
   };
+}
+
+/** One daily-chest record: a real calendar day, runs within the daily cap, best time within the clock. */
+function dayState(x: any, perDay: number, time: number) {
+  return {
+    day: typeof x?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.day) ? x.day : '',
+    runs: int(x?.runs, 0, perDay, 0),
+    best: x?.best == null ? null : int(x.best, 1, time, time),
+  };
+}
+/** 秘境 records: only known dungeon ids survive (an imported file can't add keys the game doesn't know). */
+function sanitizeRifts(x: unknown): RiftStates {
+  const out: RiftStates = {};
+  if (!isObj(x)) return out;
+  for (const r of RIFTS) if (isObj((x as any)[r.id])) out[r.id] = dayState((x as any)[r.id], RIFT_CHESTS_PER_DAY, RIFT_TIME);
+  return out;
 }
 
 const STAT_KEYS = new Set(Object.keys(STAT_NAME));

@@ -4,8 +4,38 @@
  * Use case: Balancing and content additions happen here without touching gameplay code.
  */
 
-export type ClassId = 'knight' | 'barbarian' | 'mage' | 'rogue';
-export type SkillKind = 'melee' | 'nova' | 'projectile' | 'dash' | 'buff' | 'heal' | 'rain' | 'chain' | 'meteor' | 'leap';
+export type ClassId = 'knight' | 'barbarian' | 'mage' | 'rogue' | 'summoner' | 'healer';
+/** The four launch classes. World stats (Lv.50+ monsters, balance report) are anchored to their average, so adding a
+ *  class never silently re-tunes every monster in the game. */
+export const CORE_CLASSES: ClassId[] = ['knight', 'barbarian', 'mage', 'rogue'];
+export type SkillKind = 'melee' | 'nova' | 'projectile' | 'dash' | 'buff' | 'heal' | 'rain' | 'chain' | 'meteor' | 'leap'
+  /** v2.3 召喚師: call allied spirits that fight on their own for `life` seconds */
+  | 'summon'
+  /** v2.3 召喚師: order every active summon (sacrifice = explode them, frenzy = empower + extend) */
+  | 'command';
+
+/** One group of allied spirits a 'summon' skill (or a frenzy with no spirits out) calls. */
+export interface SummonSpec {
+  family: 'fox' | 'golem' | 'ghost' | 'slime' | 'mushroom' | 'sheep' | 'crab';
+  name: string;
+  n: number;
+  /** seconds before it fades */
+  life: number;
+  /** damage per hit as a multiple of the hero's ATK (goes through the hero's crit / lifesteal) */
+  atk: number;
+  /** seconds between hits */
+  every: number;
+  /** ranged spirits shoot from up to 11 m; melee ones run in */
+  ranged?: boolean;
+  /** splash radius of each hit (0 = single target) */
+  radius?: number;
+  /** model size (1 = a normal monster of that family) */
+  scale?: number;
+  /** while at least one is alive the hero takes this much less damage (stone guardians) */
+  guard?: number;
+  slow?: number;
+  color: string; color2: string;
+}
 
 export interface SkillDef {
   id: string; cls: ClassId; name: string; icon: string; desc: string;
@@ -23,6 +53,19 @@ export interface SkillDef {
   ult?: boolean;
   /** Class advancement (轉職): only heroes on this branch can learn/see it (tier 5). */
   branch?: string;
+  /** v2.3: absorb shield worth this fraction of max HP (lasts `duration`, default 10 s) */
+  shield?: number;
+  /** v2.3: heal over time — `frac` of max HP spread over `ticks` (one tick per second) */
+  hot?: { frac: number; ticks: number };
+  /** v2.3: this fraction of the damage the skill deals comes back as HP (補師's 「贖罪」 style) */
+  leech?: number;
+  /** v2.3: once during `duration`, a lethal hit leaves the hero at this fraction of max HP instead */
+  savior?: number;
+  /** v2.3 召喚師 */
+  summon?: SummonSpec[];
+  command?: 'sacrifice' | 'frenzy';
+  /** frenzy: summon damage multiplier bonus and seconds added to each spirit's life */
+  empower?: { atk: number; life: number };
 }
 
 export interface ClassDef {
@@ -32,6 +75,15 @@ export interface ClassDef {
   basic: SkillDef;          // fist gesture
   base: { hp: number; mp: number; atk: number; def: number; speed: number };
   grow: { hp: number; mp: number; atk: number; def: number };
+  /** New classes reuse a KayKit model: its blue/purple cloth pixels are re-coloured to this HSL (lightness is remapped
+   *  into [l0, l1]) so the class reads differently at a glance. */
+  robe?: { h: number; s: number; l0: number; l1: number };
+  /** Extra meshes to hide on the model (e.g. the mage hat for the 補師). */
+  hide?: string[];
+  /** Class passive: fraction of damage dealt healed back (補師). */
+  lifesteal?: number;
+  /** Class passive shown on the class card. */
+  passive?: string;
 }
 
 const S = (s: SkillDef) => s;
@@ -67,9 +119,9 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'b_ragnarok', cls: 'barbarian', name: '諸神黃昏', icon: '☄️', desc: '連續 6 次砸地，每次都比上一次更猛烈。', kind: 'nova', mp: 80, cd: 26, dmg: 3.2, radius: 8.5, ticks: 6, slow: 2, color: '#ff3a1a', anim: '2H_Melee_Attack_Spinning', tier: 6, ult: true }),
   // 轉職技能
   S({ id: 'b_blood', cls: 'barbarian', branch: 'berserker', name: '血怒', icon: '🩸', desc: '12 秒攻擊 +60%、移速 +20%，並震傷周圍。', kind: 'buff', mp: 30, cd: 18, duration: 12, buff: { atk: 0.6, speed: 0.2 }, dmg: 2.0, radius: 5, color: '#ff3a3a', anim: 'Cheer', tier: 5 }),
-  S({ id: 'b_ragnarok', cls: 'barbarian', branch: 'berserker', name: '諸神黃昏', icon: '☄️', desc: '躍向天空，帶著隕石之力砸向目標區域。', kind: 'meteor', mp: 65, cd: 24, dmg: 11, radius: 9, range: 14, color: '#ff6a2a', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
+  S({ id: 'b_bloodmoon', cls: 'barbarian', branch: 'berserker', name: '血月隕擊', icon: '☄️', desc: '躍向天空，帶著血月之力砸向目標區域，造成傷害的 15% 轉為生命。', leech: 0.15, kind: 'meteor', mp: 65, cd: 24, dmg: 11, radius: 9, range: 14, color: '#ff6a2a', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
   S({ id: 'b_command', cls: 'barbarian', branch: 'warlord', name: '號令', icon: '🚩', desc: '12 秒受到傷害 −40%、攻擊 +20%，並擊退周圍敵人。', kind: 'buff', mp: 30, cd: 18, duration: 12, buff: { def: 0.4, atk: 0.2 }, dmg: 1.2, radius: 7, color: '#ffcf6b', anim: 'Cheer', tier: 5 }),
-  S({ id: 'b_rift', cls: 'barbarian', branch: 'warlord', name: '大地崩裂', icon: '🌋', desc: '連續 5 次震裂大地，大範圍傷害並緩速。', kind: 'nova', mp: 65, cd: 24, dmg: 2.4, radius: 9, ticks: 5, slow: 4, color: '#ff9a4c', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
+  S({ id: 'b_cataclysm', cls: 'barbarian', branch: 'warlord', name: '大地崩裂', icon: '🌋', desc: '連續 5 次震裂大地，大範圍傷害並緩速。', kind: 'nova', mp: 65, cd: 24, dmg: 2.4, radius: 9, ticks: 5, slow: 4, color: '#ff9a4c', anim: '2H_Melee_Attack_Chop', tier: 5, ult: true }),
   // ── 魔法師 Mage ──
   S({ id: 'm_fire', cls: 'mage', name: '火球術', icon: '🔥', desc: '發射會爆炸的火球。', kind: 'projectile', mp: 10, cd: 2.5, dmg: 2.0, speed: 20, range: 24, radius: 2.8, color: '#ff8a3c', anim: 'Spellcast_Shoot', starter: true, tier: 0 }),
   S({ id: 'm_frost', cls: 'mage', name: '冰霜新星', icon: '❄️', desc: '冰環擴散，傷害並緩速周圍敵人。', kind: 'nova', mp: 14, cd: 6, dmg: 1.3, radius: 5.5, slow: 3, color: '#9fe7ff', anim: 'Spellcast_Raise', starter: true, tier: 0 }),
@@ -82,7 +134,7 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'm_prism', cls: 'mage', name: '稜鏡光束', icon: '🔮', desc: '光束在最多 10 個敵人之間折射。', kind: 'chain', mp: 40, cd: 7, dmg: 3.4, count: 10, range: 18, color: '#c8f0ff', anim: 'Spellcast_Shoot', tier: 6 }),
   S({ id: 'm_supernova', cls: 'mage', name: '超新星', icon: '💥', desc: '引爆一顆星辰，以自己為中心連續爆炸 4 次。', kind: 'nova', mp: 85, cd: 26, dmg: 4.6, radius: 10, ticks: 4, color: '#ffe0ff', anim: 'Spellcast_Long', tier: 6, ult: true }),
   // 轉職技能
-  S({ id: 'm_prism', cls: 'mage', branch: 'archmage', name: '稜光射線', icon: '🔷', desc: '射出貫穿一切的七彩光束。', kind: 'projectile', mp: 30, cd: 5, dmg: 5.5, speed: 50, range: 34, radius: 1.8, pierce: true, color: '#b8e8ff', anim: 'Spellcast_Shoot', tier: 5 }),
+  S({ id: 'm_prismray', cls: 'mage', branch: 'archmage', name: '稜光射線', icon: '🔷', desc: '射出貫穿一切的七彩光束。', kind: 'projectile', mp: 30, cd: 5, dmg: 5.5, speed: 50, range: 34, radius: 1.8, pierce: true, color: '#b8e8ff', anim: 'Spellcast_Shoot', tier: 5 }),
   S({ id: 'm_cosmos', cls: 'mage', branch: 'archmage', name: '宇宙終焉', icon: '🌌', desc: '撕開星空，無數流星覆蓋超大範圍。', kind: 'rain', mp: 80, cd: 26, dmg: 2.8, radius: 11.5, ticks: 26, color: '#c8a8ff', anim: 'Spellcasting', tier: 5, ult: true }),
   S({ id: 'm_stop', cls: 'mage', branch: 'chrono', name: '時間凍結', icon: '⏳', desc: '凍結周圍的時間：大範圍傷害並讓敵人緩速 5 秒。', kind: 'nova', mp: 30, cd: 9, dmg: 2.2, radius: 9, slow: 5, color: '#a8fff0', anim: 'Spellcast_Raise', tier: 5 }),
   S({ id: 'm_rewind', cls: 'mage', branch: 'chrono', name: '逆轉時光', icon: '🔄', desc: '回到幾秒前的自己：回復 60% 生命，10 秒移速 +30%、攻擊 +30%。', kind: 'buff', mp: 60, cd: 28, duration: 10, buff: { speed: 0.3, atk: 0.3 }, heal: 0.6, dmg: 2.0, radius: 7, color: '#8ff0ff', anim: 'Spellcast_Long', tier: 5, ult: true }),
@@ -102,6 +154,56 @@ export const SKILLS: SkillDef[] = [
   S({ id: 'r_barrage', cls: 'rogue', branch: 'sniper', name: '彈幕支配', icon: '🎆', desc: '一口氣射出 15 支箭，覆蓋前方半圓。', kind: 'projectile', mp: 60, cd: 22, dmg: 3.0, count: 15, spread: 1.6, speed: 44, range: 30, radius: 1.2, pierce: true, color: '#e8ffb0', anim: '1H_Ranged_Shooting', tier: 5, ult: true }),
   S({ id: 'r_dance', cls: 'rogue', branch: 'shadow', name: '影舞', icon: '🌀', desc: '化為影子在 6 個敵人之間穿梭斬擊。', kind: 'chain', mp: 28, cd: 6, dmg: 3.2, count: 6, range: 15, color: '#9a7aff', anim: 'Dualwield_Melee_Attack_Stab', tier: 5 }),
   S({ id: 'r_thousand', cls: 'rogue', branch: 'shadow', name: '千影殺', icon: '🌑', desc: '千道殘影同時出手，斬擊附近 12 個敵人，傷害極高。', kind: 'chain', mp: 60, cd: 22, dmg: 5.0, count: 12, range: 18, color: '#6a4aff', anim: 'Dualwield_Melee_Attack_Stab', tier: 5, ult: true }),
+  // ── 召喚師 Summoner（v2.3）──
+  // Design notes: the hero is a fragile caster whose damage comes from spirits that fight on their own, so gesture
+  // players can keep moving and dodging while the army works (inspired by the "pet class" pattern of ARPG necromancers
+  // and MMO summoners: cheap minions, a tank guardian, a sacrifice burst, an empower command, a giant ultimate).
+  S({ id: 's_fox', cls: 'summoner', name: '狐火靈', icon: '🦊', desc: '召喚 2 隻狐火靈（18 秒），自動撲咬敵人。', kind: 'summon', mp: 12, cd: 6, color: '#ffb36b', anim: 'Spellcast_Raise', starter: true, tier: 0,
+    summon: [{ family: 'fox', name: '狐火靈', n: 2, life: 18, atk: 0.6, every: 1.1, scale: 0.7, color: '#ffcf8a', color2: '#ff7a3a' }] }),
+  S({ id: 's_bind', cls: 'summoner', name: '靈縛鎖鏈', icon: '⛓️', desc: '靈魂鎖鏈在 3 個敵人之間跳躍並緩速，召喚物會優先攻擊被鎖住的敵人。', kind: 'chain', mp: 10, cd: 4, dmg: 1.4, count: 3, range: 15, slow: 2, color: '#b49cff', anim: 'Spellcast_Shoot', starter: true, tier: 0 }),
+  S({ id: 's_golem', cls: 'summoner', name: '岩甲守衛', icon: '🗿', desc: '召喚岩甲守衛（24 秒）砸地範圍傷害；守衛還在時你受到的傷害 −20%。', kind: 'summon', mp: 18, cd: 14, color: '#c8b48a', anim: 'Spellcast_Long', tier: 1,
+    summon: [{ family: 'golem', name: '岩甲守衛', n: 1, life: 24, atk: 1.3, every: 2.0, radius: 3.2, scale: 0.75, guard: 0.2, color: '#b8a888', color2: '#7fe0ff' }] }),
+  S({ id: 's_sacrifice', cls: 'summoner', name: '靈魂獻祭', icon: '💥', desc: '讓所有召喚物在原地爆炸，每隻造成範圍傷害並回復你 5% 生命。', kind: 'command', command: 'sacrifice', mp: 12, cd: 6, dmg: 2.6, radius: 4.5, heal: 0.05, color: '#ff8af0', anim: 'Spellcast_Shoot', tier: 1 }),
+  S({ id: 's_wisps', cls: 'summoner', name: '幽光精靈群', icon: '👻', desc: '召喚 4 隻幽光精靈（16 秒），從遠處射出靈光彈。', kind: 'summon', mp: 24, cd: 12, color: '#9fffe0', anim: 'Spellcasting', tier: 2,
+    summon: [{ family: 'ghost', name: '幽光精靈', n: 4, life: 16, atk: 0.55, every: 1.3, ranged: true, scale: 0.6, color: '#e8fff8', color2: '#6dffc8' }] }),
+  S({ id: 's_titan', cls: 'summoner', name: '星界泰坦', icon: '🌌', desc: '撕開星界召喚巨大的泰坦（22 秒），降臨時震出衝擊波，之後每次砸地都是大範圍傷害。', kind: 'summon', mp: 45, cd: 24, dmg: 3.0, radius: 7, color: '#c8a8ff', anim: 'Cheer', tier: 3,
+    summon: [{ family: 'golem', name: '星界泰坦', n: 1, life: 22, atk: 3.0, every: 2.2, radius: 5.5, scale: 1.5, guard: 0.1, color: '#4a3a8a', color2: '#ffe27a' }] }),
+  S({ id: 's_frenzy', cls: 'summoner', name: '狂靈咆哮', icon: '📯', desc: '所有召喚物攻擊 +60%、多留 8 秒；身邊沒有召喚物時，先召喚 2 隻狐火靈。', kind: 'command', command: 'frenzy', empower: { atk: 0.6, life: 8 }, mp: 22, cd: 12, color: '#ffd36b', anim: 'Cheer', tier: 4,
+    summon: [{ family: 'fox', name: '狐火靈', n: 2, life: 18, atk: 0.6, every: 1.1, scale: 0.7, color: '#ffcf8a', color2: '#ff7a3a' }] }),
+  S({ id: 's_legion', cls: 'summoner', name: '萬靈軍勢', icon: '🎏', desc: '一次召喚 4 隻狐火靈和 3 隻幽光精靈（20 秒），攻擊力更高。', kind: 'summon', mp: 60, cd: 24, color: '#ffe0a0', anim: 'Cheer', tier: 4, ult: true,
+    summon: [{ family: 'fox', name: '狐火靈', n: 4, life: 20, atk: 0.9, every: 1.0, scale: 0.75, color: '#ffcf8a', color2: '#ff7a3a' },
+      { family: 'ghost', name: '幽光精靈', n: 3, life: 20, atk: 0.8, every: 1.2, ranged: true, scale: 0.65, color: '#e8fff8', color2: '#6dffc8' }] }),
+  S({ id: 's_phoenix', cls: 'summoner', name: '焰尾神狐', icon: '🔥', desc: '召喚燃燒的神狐（20 秒），每次攻擊都在敵人腳下爆出火焰。', kind: 'summon', mp: 40, cd: 12, color: '#ff7a3a', anim: 'Spellcast_Long', tier: 6,
+    summon: [{ family: 'fox', name: '焰尾神狐', n: 1, life: 20, atk: 2.4, every: 1.2, radius: 3.5, scale: 1.2, color: '#ffe0a0', color2: '#ff3a1a' }] }),
+  S({ id: 's_ancient', cls: 'summoner', name: '遠古巨神', icon: '⛰️', desc: '喚醒遠古巨神（28 秒），降臨震地並緩速；巨神還在時你受到的傷害 −30%。', kind: 'summon', mp: 80, cd: 26, dmg: 5.0, radius: 9, slow: 3, color: '#ffe27a', anim: 'Cheer', tier: 6, ult: true,
+    summon: [{ family: 'golem', name: '遠古巨神', n: 1, life: 28, atk: 4.6, every: 2.0, radius: 6.5, scale: 1.9, guard: 0.3, slow: 2, color: '#e8e0c8', color2: '#ffe27a' }] }),
+  // 轉職技能
+  S({ id: 's_wolves', cls: 'summoner', branch: 'beastlord', name: '群狼號令', icon: '🐺', desc: '召喚 3 隻影狼（20 秒），撲咬時緩速敵人。', kind: 'summon', mp: 30, cd: 10, color: '#8a7aff', anim: 'Cheer', tier: 5,
+    summon: [{ family: 'fox', name: '影狼', n: 3, life: 20, atk: 1.2, every: 1.0, slow: 1.5, scale: 0.9, color: '#5a4a8a', color2: '#b49cff' }] }),
+  S({ id: 's_skyfox', cls: 'summoner', branch: 'beastlord', name: '天狐降世', icon: '🌠', desc: '九條尾巴的天狐從天而降（25 秒），降臨時大範圍爆炸，之後每次攻擊都會爆炸。', kind: 'summon', mp: 70, cd: 26, dmg: 6.0, radius: 9, color: '#e0f4ff', anim: 'Cheer', tier: 5, ult: true,
+    summon: [{ family: 'fox', name: '天狐', n: 1, life: 25, atk: 4.0, every: 1.1, radius: 5, scale: 2.0, guard: 0.15, color: '#ffffff', color2: '#8ae0ff' }] }),
+  S({ id: 's_reap', cls: 'summoner', branch: 'warlock', name: '靈魂收割', icon: '🌀', desc: '收割 6 個敵人的靈魂，造成傷害的 20% 轉為生命。', kind: 'chain', mp: 28, cd: 6, dmg: 3.0, count: 6, range: 16, leech: 0.2, color: '#c86aff', anim: 'Spellcast_Shoot', tier: 5 }),
+  S({ id: 's_gate', cls: 'summoner', branch: 'warlock', name: '冥府之門', icon: '🌑', desc: '打開冥府之門：怨靈之雨覆蓋大範圍，並放出 3 隻冥府幽靈（18 秒）。', kind: 'rain', mp: 70, cd: 26, dmg: 2.6, radius: 10, ticks: 20, color: '#a86aff', anim: 'Spellcasting', tier: 5, ult: true,
+    summon: [{ family: 'ghost', name: '冥府幽靈', n: 3, life: 18, atk: 1.2, every: 1.1, ranged: true, scale: 0.8, color: '#c8b8ff', color2: '#a86aff' }] }),
+  // ── 補師 Healer（v2.3）──
+  // Design notes: there is no party, so the healer heals *itself, its pet and its spirits* and turns damage into
+  // healing (an "atonement" loop like MMO discipline healers): you are rarely in danger, but you must keep attacking.
+  // Shields absorb even boss 大招 damage; the top skills add a once-per-cast "guardian angel" that cheats death.
+  S({ id: 'h_smite', cls: 'healer', name: '聖光懲擊', icon: '✨', desc: '射出聖光彈，造成傷害的 50% 轉為生命。', kind: 'projectile', mp: 9, cd: 2.5, dmg: 1.9, speed: 30, range: 24, radius: 1.2, leech: 0.5, color: '#fff3a0', anim: 'Spellcast_Shoot', starter: true, tier: 0 }),
+  S({ id: 'h_mend', cls: 'healer', name: '治癒術', icon: '💚', desc: '立刻回復 25% 生命，之後 4 秒再回復 12%；寵物也會回滿精神。', kind: 'heal', mp: 14, cd: 7, heal: 0.25, hot: { frac: 0.12, ticks: 4 }, color: '#a0ffb8', anim: 'Spellcast_Long', starter: true, tier: 0 }),
+  S({ id: 'h_shield', cls: 'healer', name: '光之護盾', icon: '🔰', desc: '張開護盾吸收 35% 最大生命的傷害（10 秒），大招也擋得住。', kind: 'buff', mp: 16, cd: 12, duration: 10, shield: 0.35, color: '#bfe8ff', anim: 'Blocking', tier: 1 }),
+  S({ id: 'h_penance', cls: 'healer', name: '連禱光矢', icon: '🕊️', desc: '連射 3 支光矢，造成傷害的 30% 轉為生命。', kind: 'projectile', mp: 14, cd: 4, dmg: 1.6, count: 3, spread: 0.25, speed: 34, range: 24, radius: 1.0, leech: 0.3, color: '#fffbd0', anim: 'Spellcast_Shoot', tier: 1 }),
+  S({ id: 'h_conse', cls: 'healer', name: '聖域祝福', icon: '🔆', desc: '以自己為中心展開聖域，6 次淨化周圍敵人，每次回復 4% 生命。', kind: 'nova', mp: 26, cd: 10, dmg: 1.0, radius: 6, ticks: 6, heal: 0.04, color: '#ffe680', anim: 'Spellcast_Raise', tier: 2 }),
+  S({ id: 'h_angel', cls: 'healer', name: '天使降臨', icon: '👼', desc: '天使從天而降：聖光雨覆蓋大範圍，回復 40% 生命，10 秒攻擊、防禦 +30%。', kind: 'rain', mp: 45, cd: 22, dmg: 2.0, radius: 9, ticks: 14, heal: 0.4, duration: 10, buff: { atk: 0.3, def: 0.3 }, color: '#fffbe0', anim: 'Cheer', tier: 3 }),
+  S({ id: 'h_seal', cls: 'healer', name: '守護聖印', icon: '🔯', desc: '3 次聖印爆發並緩速敵人，同時張開吸收 25% 最大生命的護盾。', kind: 'nova', mp: 30, cd: 11, dmg: 1.7, radius: 7, ticks: 3, slow: 2, shield: 0.25, color: '#fff2a0', anim: 'Spellcast_Raise', tier: 4 }),
+  S({ id: 'h_wrath', cls: 'healer', name: '神罰之光', icon: '🌞', desc: '神聖光柱砸向目標區域，造成毀滅性傷害，傷害的 15% 轉為生命。', kind: 'meteor', mp: 65, cd: 24, dmg: 9.0, radius: 8.5, range: 18, leech: 0.15, color: '#fff6c0', anim: 'Spellcast_Long', tier: 4, ult: true }),
+  S({ id: 'h_halo', cls: 'healer', name: '光環迴響', icon: '💫', desc: '光環在 8 個敵人之間迴響，造成傷害的 25% 轉為生命。', kind: 'chain', mp: 40, cd: 7, dmg: 3.2, count: 8, range: 18, leech: 0.25, color: '#fff8c8', anim: 'Spellcast_Shoot', tier: 6 }),
+  S({ id: 'h_genesis', cls: 'healer', name: '創世之光', icon: '🌅', desc: '世界初始的光落下，長時間覆蓋超大範圍；回復 60% 生命並張開 40% 護盾。', kind: 'rain', mp: 80, cd: 26, dmg: 2.6, radius: 11, ticks: 26, heal: 0.6, shield: 0.4, duration: 12, color: '#fffbe8', anim: 'Cheer', tier: 6, ult: true }),
+  // 轉職技能
+  S({ id: 'h_prayer', cls: 'healer', branch: 'bishop', name: '群星祝禱', icon: '🙏', desc: '回復 45% 生命，之後 6 秒再回復 30%，並張開 20% 護盾。', kind: 'heal', mp: 30, cd: 14, heal: 0.45, hot: { frac: 0.3, ticks: 6 }, shield: 0.2, duration: 8, color: '#c8ffd8', anim: 'Spellcast_Long', tier: 5 }),
+  S({ id: 'h_redeem', cls: 'healer', branch: 'bishop', name: '聖光救贖', icon: '🕯️', desc: '12 秒內受到致命傷害時，改為留下 50% 生命（一次）；立刻回滿 60% 生命、張開 50% 護盾，並淨化周圍。', kind: 'buff', mp: 70, cd: 30, duration: 12, savior: 0.5, heal: 0.6, shield: 0.5, dmg: 3.0, radius: 8, buff: { def: 0.2 }, color: '#ffffff', anim: 'Cheer', tier: 5, ult: true }),
+  S({ id: 'h_hammer', cls: 'healer', branch: 'inquisitor', name: '審判之錘', icon: '🔨', desc: '躍向敵人砸下聖錘，造成傷害的 30% 轉為生命。', kind: 'leap', mp: 28, cd: 7, dmg: 4.2, range: 12, radius: 5, leech: 0.3, color: '#ffe680', anim: 'Jump_Full_Short', tier: 5 }),
+  S({ id: 'h_doom', cls: 'healer', branch: 'inquisitor', name: '末日審判', icon: '⚖️', desc: '天秤傾倒，審判之光連續 4 次砸向周圍，傷害的 20% 轉為生命。', kind: 'nova', mp: 70, cd: 24, dmg: 4.4, radius: 10, ticks: 4, leech: 0.2, color: '#fff2a0', anim: 'Cheer', tier: 5, ult: true }),
 ];
 
 const basic = (cls: ClassId, o: Partial<SkillDef>): SkillDef => ({ id: `${cls}_basic`, cls, name: '普通攻擊', icon: '✊', desc: '', mp: 0, tier: 0, color: '#ffffff', kind: 'melee', cd: 0.55, dmg: 1, ...o } as SkillDef);
@@ -134,7 +236,23 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     weapons: ['1H_Crossbow', 'Knife_Offhand'], idle: 'Idle', run: 'Running_B', hit: 'Hit_A', death: 'Death_B',
     basic: basic('rogue', { kind: 'projectile', range: 24, speed: 38, radius: 0.9, cd: 0.45, dmg: 0.9, anim: '1H_Ranged_Shoot', color: '#d8ffb0' }),
     base: { hp: 120, mp: 70, atk: 13, def: 2, speed: 8.0 }, grow: { hp: 19, mp: 7, atk: 3.4, def: 0.8 },
+  },  summoner: {
+    id: 'summoner', name: '召喚師', en: 'Summoner', model: 'Mage', color: '#5fd8c0', robe: { h: 0.47, s: 0.55, l0: 0.18, l1: 0.5 },
+    desc: '召喚狐火靈、岩甲守衛和精靈替你戰鬥，自己邊走邊下指令。本體脆弱，召喚物越多越強。',
+    passive: '召喚物的傷害吃你的攻擊、暴擊和吸血',
+    weapons: ['Spellbook_open', '1H_Wand'], idle: 'Idle', run: 'Running_A', hit: 'Hit_B', death: 'Death_A',
+    basic: basic('summoner', { kind: 'projectile', range: 20, speed: 22, radius: 1.1, cd: 0.6, dmg: 0.85, anim: 'Spellcast_Shoot', color: '#c8a0ff' }),
+    base: { hp: 112, mp: 95, atk: 12.5, def: 1.8, speed: 7.0 }, grow: { hp: 17, mp: 10, atk: 3.3, def: 0.7 },
   },
+  healer: {
+    id: 'healer', name: '補師', en: 'Healer', model: 'Mage', color: '#ffe8a0', robe: { h: 0.12, s: 0.35, l0: 0.7, l1: 0.95 }, hide: ['Mage_Hat'],
+    desc: '聖光補師：治療、護盾，攻擊時把傷害轉成生命。很難倒下，也會幫寵物和召喚物回復。',
+    passive: '慈光：所有傷害的 5% 轉為生命',
+    weapons: ['2H_Staff'], idle: 'Idle', run: 'Running_A', hit: 'Hit_B', death: 'Death_A', lifesteal: 0.05,
+    basic: basic('healer', { kind: 'projectile', range: 20, speed: 26, radius: 1.1, cd: 0.6, dmg: 0.9, anim: 'Spellcast_Shoot', color: '#fff3a0' }),
+    base: { hp: 132, mp: 90, atk: 11.5, def: 3, speed: 7.1 }, grow: { hp: 21, mp: 9, atk: 3.0, def: 1.0 },
+  },
+
 };
 
 export const skillById = (id: string) => SKILLS.find(s => s.id === id)!;
@@ -228,7 +346,7 @@ export const MONSTERS: MonsterDef[] = [
 //   XP  ∝ xpToNext(L)              (same number of kills per level)
 // Each family keeps its personality through multipliers taken from its 月影深淵 variant. Gear compensation
 // (scaling.ts) is applied on top in Monster, exactly like every other monster.
-const avgCls = (f: (c: ClassDef) => number) => { const v = Object.values(CLASSES); return v.reduce((a, c) => a + f(c), 0) / v.length; };
+const avgCls = (f: (c: ClassDef) => number) => { const v = CORE_CLASSES.map(c => CLASSES[c]); return v.reduce((a, c) => a + f(c), 0) / v.length; };
 const hAtk = (L: number) => avgCls(c => c.base.atk + c.grow.atk * (L - 1));
 const hHp = (L: number) => avgCls(c => c.base.hp + c.grow.hp * (L - 1));
 const xpCurve = (l: number) => Math.floor(40 * Math.pow(l, 1.55) + 20);   // = xpToNext (declared further down)
@@ -348,6 +466,10 @@ export interface AdvanceDef {
   crit?: number;        // added crit chance (base 12%)
   lifesteal?: number;   // fraction of damage dealt healed back
   cdr?: number;         // cooldown reduction fraction
+  /** v2.3: summon damage bonus (靈獸王) */
+  summonMul?: number;
+  /** v2.3: heal + shield bonus (大主教) */
+  healMul?: number;
 }
 export const ADVANCES: AdvanceDef[] = [
   { id: 'paladin', cls: 'knight', name: '聖騎士', icon: '🛡️', color: '#ffe680', desc: '最硬的守護者：生命 +25%、防禦 +40%，技能能補血。', mult: { hp: 0.25, def: 0.4, atk: 0.05 } },
@@ -358,6 +480,10 @@ export const ADVANCES: AdvanceDef[] = [
   { id: 'chrono', cls: 'mage', name: '時空術士', icon: '⏳', color: '#8ff0ff', desc: '操控時間：技能冷卻 −20%、移速 +10%、生命 +10%。', mult: { speed: 0.1, hp: 0.1 }, cdr: 0.2 },
   { id: 'sniper', cls: 'rogue', name: '神射手', icon: '🎯', color: '#fff3a0', desc: '一箭必殺：攻擊 +20%、暴擊率 +20%。', mult: { atk: 0.2 }, crit: 0.2 },
   { id: 'shadow', cls: 'rogue', name: '影舞者', icon: '🌑', color: '#9a7aff', desc: '來去無蹤：移速 +15%、攻擊 +10%、暴擊率 +10%、冷卻 −10%。', mult: { speed: 0.15, atk: 0.1 }, crit: 0.1, cdr: 0.1 },
+  { id: 'beastlord', cls: 'summoner', name: '靈獸王', icon: '🐺', color: '#b49cff', desc: '召喚物的王：召喚物傷害 +35%、生命 +15%。', mult: { hp: 0.15 }, summonMul: 0.35 },
+  { id: 'warlock', cls: 'summoner', name: '咒魂師', icon: '🌑', color: '#c86aff', desc: '親自收割靈魂：攻擊 +25%、冷卻 −10%、造成傷害的 4% 轉為生命。', mult: { atk: 0.25 }, cdr: 0.1, lifesteal: 0.04 },
+  { id: 'bishop', cls: 'healer', name: '大主教', icon: '🙏', color: '#c8ffd8', desc: '最強的治療：治療與護盾效果 +30%、生命 +20%、魔力 +30%。', mult: { hp: 0.2, mp: 0.3 }, healMul: 0.3 },
+  { id: 'inquisitor', cls: 'healer', name: '審判者', icon: '⚖️', color: '#ffe680', desc: '用聖光作戰：攻擊 +25%、防禦 +20%、造成傷害的 4% 轉為生命。', mult: { atk: 0.25, def: 0.2 }, lifesteal: 0.04 },
 ];
 export const advanceById = (id: string | null | undefined) => (id ? ADVANCES.find(a => a.id === id) : undefined);
 export const advancesOf = (cls: ClassId) => ADVANCES.filter(a => a.cls === cls);

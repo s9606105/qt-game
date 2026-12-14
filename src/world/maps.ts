@@ -8,7 +8,11 @@
 export type MapId = 'village' | 'meadow' | 'forest' | 'graveyard' | 'swamp' | 'snowfield' | 'starshrine'
   | 'coralbay' | 'volcano' | 'skycity' | 'abyss'
   | 'dunes' | 'jungle' | 'crystal' | 'underworld' | 'heaven'
-  | 'tower';
+  | 'tower' | RiftId;
+
+/** v2.3 秘境 arenas: one per field boss (rules + rewards in game/dungeon.ts). */
+export type RiftId = 'rift_jelly' | 'rift_spore' | 'rift_crypt' | 'rift_frost' | 'rift_mirror' | 'rift_coral' | 'rift_shrine'
+  | 'rift_fort' | 'rift_eclipse' | 'rift_tomb' | 'rift_heart' | 'rift_core' | 'rift_styx' | 'rift_genesis';
 
 export interface Seg { a: [number, number]; b: [number, number]; }
 export interface Flat { x: number; z: number; r0: number; r1: number; h: number; }
@@ -70,7 +74,7 @@ export interface MapDef {
 
 const P = (ax: number, az: number, bx: number, bz: number): Seg => ({ a: [ax, az], b: [bx, bz] });
 
-export const MAPS: Record<MapId, MapDef> = {
+const FIELD_MAPS: Record<Exclude<MapId, RiftId>, MapDef> = {
   village: {
     id: 'village', name: '櫻花村', subtitle: '冒險者的起點・安全區域', recLevel: '—', minLevel: 1, seed: 11,
     size: 220, playRadius: 68, base: 1.0, amp: 5, hills: 2,
@@ -555,6 +559,43 @@ export const MAPS: Record<MapId, MapDef> = {
     npcs: [],
     start: [0, 22],
   },
+};
+
+/**
+ * 秘境 arena = the tower's round floating arena dressed in its source map's palette, sky, particles and props, so each
+ * one reads as "the inner sanctum of that map". Data only, like every other map.
+ */
+const RIFT_ARENAS: [RiftId, keyof typeof FIELD_MAPS, string, string][] = [
+  ['rift_jelly', 'meadow', '果凍女王的甜點迷宮', '史萊姆女王的秘境'],
+  ['rift_spore', 'swamp', '孢子王的地底菌窟', '蘑菇大王的秘境'],
+  ['rift_crypt', 'graveyard', '亡靈騎士王的地下墓穴', '亡靈騎士王的秘境'],
+  ['rift_frost', 'snowfield', '永凍冰晶迴廊', '冰晶魔像王的秘境'],
+  ['rift_mirror', 'starshrine', '星夜魔女的鏡之迴廊', '星夜魔女的秘境'],
+  ['rift_coral', 'coralbay', '沉沒的珊瑚神殿', '珊瑚蟹王的秘境'],
+  ['rift_shrine', 'volcano', '焰狐神社・奧之院', '九尾焰狐的秘境'],
+  ['rift_fort', 'skycity', '天空騎士團要塞', '天空騎士團長的秘境'],
+  ['rift_eclipse', 'abyss', '月蝕王座・裏', '月蝕女王的秘境'],
+  ['rift_tomb', 'dunes', '黃金法老的王墓', '黃金法老的秘境'],
+  ['rift_heart', 'jungle', '世界樹之心', '翡翠古樹王的秘境'],
+  ['rift_core', 'crystal', '晶核深淵', '晶甲蟹皇的秘境'],
+  ['rift_styx', 'underworld', '冥河渡口', '冥王的秘境'],
+  ['rift_genesis', 'heaven', '創世神域', '創世女神的秘境'],
+];
+function riftArena(id: RiftId, src: MapDef, name: string, subtitle: string, i: number): MapDef {
+  const t = FIELD_MAPS.tower;
+  return {
+    ...t, id, name, subtitle, seed: 300 + i * 7,
+    palette: src.palette, sky: { ...src.sky, fogNear: 50, fogFar: 160 }, water: src.water,
+    foliage: { ...t.foliage, leaf: src.foliage.leaf, leafHue: src.foliage.leafHue, particles: src.foliage.particles ?? t.foliage.particles,
+      flowerColors: src.foliage.flowerColors ?? t.foliage.flowerColors, props: src.foliage.props?.map(p => ({ ...p, count: Math.min(p.count, 40) })) ?? t.foliage.props },
+    ruins: [{ x: 0, z: 0, n: 16, glow: src.ruins?.[0]?.glow ?? '#ffe27a' }],
+    portals: [{ id: 'exit', x: 0, z: 34, to: 'village', toPortal: 'tower', label: `→ 離開${name}` }],
+  };
+}
+
+export const MAPS: Record<MapId, MapDef> = {
+  ...FIELD_MAPS,
+  ...Object.fromEntries(RIFT_ARENAS.map(([id, src, name, sub], i) => [id, riftArena(id, FIELD_MAPS[src] as MapDef, name, sub, i)])) as Record<RiftId, MapDef>,
 };
 
 /** Arrival point: a few metres inward from the portal so the player doesn't instantly walk back through it. */
